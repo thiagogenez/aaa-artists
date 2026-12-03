@@ -10,18 +10,18 @@ related_targets: [".impeccable/prototypes/booking-concierge/index.html"]
 - **Mode and job:** Operate. Promoters and event organisers build one event enquiry containing a
   mixed lineup of known artists and open recommendation slots, then provide shared event, total
   budget, contact, and review information.
-- **Approved direction:** Running-order lineup builder, approved comp
-  `.impeccable/mocks/booking-concierge-b.png`. The lineup is the dominant object; selecting a slot
-  opens its editor beside it. The current production form remains untouched.
-- **Interaction:** Five steps — Artists, Event, Schedule, Contact, Review. A slot may be a selected
-  artist or `Help me choose`; both types can coexist. Event details and total budget are shared,
-  while schedule and optional preference data belong to a slot.
+- **Entry:** Customers select one or more artists from a visible roster or ask AAA for a
+  recommendation. Each named artist shows their published genre and official artwork. The final
+  checkbox with question-mark artwork opens a recommendation note. The first selection enables Continue
+  to event.
+- **Interaction:** Five steps — Artists, Event, Budget, Contact, Review. A slot may be a selected
+  artist or an agency recommendation. Both types can coexist. Event details and total budget are shared,
+  while each slot carries its own optional artist preferences.
 - **Prototype boundary:** Local, clickable, responsive light/dark demonstration with no backend,
   matching engine, persistence guarantee, or enquiry delivery. Recommendation controls capture
   intent only and must not present generated matches as available functionality.
-- **Responsive rule:** Desktop keeps lineup and active editor side by side. Mobile preserves the
-  same DOM order, placing the lineup before its editor and keeping step actions reachable without
-  horizontal scrolling.
+- **Responsive rule:** The booking question sits beside the roster on desktop and above it on mobile.
+  Recommendations follow the named artists. A sticky action bar appears after the first selection.
 
 ## Approved composition inventory
 
@@ -33,9 +33,9 @@ related_targets: [".impeccable/prototypes/booking-concierge/index.html"]
 | Primary action | Sampled off-white `#f7f7f7` with black text | Button/CSS |
 | Site identity | Existing AAA Artists logo; no new raster identity asset | `public/logo.png` copy |
 | Progress | Five sequential labels with active underline | Ordered navigation/CSS |
-| Running order | Tabular numbers, vertical sequence rule, selected slot outline | List/CSS geometry |
-| Slot editor | Familiar radio-like path choices and native form controls | Form HTML/JS |
-| Responsive state | Two columns become one; controls retain 44px targets | CSS media query |
+| Artist requests | Named artists and recommendations with inline editing | Semantic list |
+| Preferences | Native disclosure and form controls under each request | Form HTML/JS |
+| Responsive state | Desktop columns, stacked mobile controls, 44px touch targets | CSS |
 | Motion | One brief clipped step reveal; reduced-motion removes it | CSS animation |
 
 No image-native content from the comp ships in the prototype. The approved comp is a north-star

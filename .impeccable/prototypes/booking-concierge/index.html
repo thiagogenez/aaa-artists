@@ -5,27 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark light" />
     <title>Booking Concierge Prototype — AAA Artists</title>
-    <link
-      rel="stylesheet"
-      href="node_modules/vis-timeline/styles/vis-timeline-graph2d.min.css"
-    />
     <link rel="stylesheet" href="prototype.css" />
   </head>
   <body>
-    <!--
-      THESIS: The enquiry is a running order, not a stack of unrelated fields; mixed known and open artist slots stay visible while one decision is edited.
-      OWN-WORLD: AAA Artists monochrome, square controls, thin steel rules, system sans hierarchy, tabular lineup numbers, and equal dark/light themes.
-      STORY: Build the lineup, describe the event, shape role-based timings, set one total budget, add contact details, then review the shared enquiry.
-      FIRST VIEWPORT: Six-step progress above a 60/40 lineup-and-editor workspace; open slots use a cool steel surface, mobile editors attach inline, and Continue to event anchors the lower right.
-      FORM: Running-order lineup builder, approved composition B, seed 434cb76c; comp .impeccable/mocks/booking-concierge-b.png.
-      FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance
-    -->
     <header class="site-header">
       <div class="header-inner">
         <a class="brand" href="#artists" aria-label="AAA Artists prototype home">
           <img src="logo.png" alt="AAA Artists" width="256" height="224" />
         </a>
-        <p class="prototype-note">Interactive prototype · no enquiry will be sent</p>
+        <span class="header-title">Booking enquiry</span>
         <button class="icon-button" id="themeToggle" type="button" aria-label="Switch to light theme">
           <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="12" cy="12" r="3.5"></circle>
@@ -41,12 +29,13 @@
     <main class="page-shell">
       <nav class="step-navigation" aria-label="Booking enquiry progress">
         <ol id="progress"></ol>
+        <span class="compact-step-count" aria-hidden="true">1 of 5</span>
       </nav>
       <div id="workArea" class="work-area"></div>
+      <p class="prototype-note">Preview only. Enquiries are not sent.</p>
     </main>
 
     <div id="liveRegion" class="sr-only" aria-live="polite"></div>
-    <script src="node_modules/vis-timeline/standalone/umd/vis-timeline-graph2d.min.js"></script>
     <script src="prototype.js"></script>
   </body>
 </html>
