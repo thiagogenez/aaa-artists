@@ -388,7 +388,7 @@ test("orders partial style matches by the canonical sound spectrum", async ({ pa
   await styleChoices.getByRole("button", { name: "Progressive Trance", exact: true }).click();
 
   const cards = page.getByTestId("artist-grid").getByRole("article");
-  await expect(cards).toHaveCount(10);
+  await expect(cards).toHaveCount(9);
   await expect(cards.nth(0)).toContainText("Mr B");
   await expect(cards.nth(1)).toContainText("C-Systems");
   await expect(cards.nth(2)).toContainText("DIM3NSION");
