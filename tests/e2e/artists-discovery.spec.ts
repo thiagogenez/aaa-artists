@@ -27,7 +27,7 @@ test("filters by multiple artist names with an accessible autocomplete", async (
   await search.fill("c");
   await expect(suggestions.getByRole("option", { name: /C-Systems/ })).toBeVisible();
   await expect(suggestions.getByRole("option", { name: /Xijaro & Pitch/ })).toHaveCount(0);
-  await expect(grid.getByRole("article")).toHaveCount(9);
+  await expect(grid.getByRole("article")).toHaveCount(10);
 
   await search.fill("pitch");
   await expect(suggestions.getByRole("option", { name: /Xijaro & Pitch/ })).toBeVisible();
@@ -65,7 +65,7 @@ test("filters by multiple artist names with an accessible autocomplete", async (
 
   await search.press("Backspace");
   await expect(selectedArtists).toHaveCount(0);
-  await expect(grid.getByRole("article")).toHaveCount(9);
+  await expect(grid.getByRole("article")).toHaveCount(10);
 });
 
 test("animates fine-pointer filters without slowing touch, keyboard, or reduced-motion users", async ({
@@ -185,9 +185,9 @@ test("filters the grid to artists compatible with the selected genre and style",
   await openArtistDiscovery(page);
 
   const grid = page.getByTestId("artist-grid");
-  await expect(grid.getByRole("article")).toHaveCount(9);
-  await expect(grid.getByRole("link", { name: /View .* profile/ })).toHaveCount(9);
-  await expect(grid.getByRole("link", { name: /Book .*/ })).toHaveCount(9);
+  await expect(grid.getByRole("article")).toHaveCount(10);
+  await expect(grid.getByRole("link", { name: /View .* profile/ })).toHaveCount(10);
+  await expect(grid.getByRole("link", { name: /Book .*/ })).toHaveCount(10);
   await expect(page.getByTestId("spectrum-moment-picker")).toHaveCount(0);
   await expect(page.getByTestId("spectrum-summary")).toHaveCount(0);
   await expect(page.getByText("BPM range", { exact: true })).toHaveCount(0);
@@ -198,7 +198,7 @@ test("filters the grid to artists compatible with the selected genre and style",
   const genreChoices = page.getByRole("group", { name: "Genre" });
   const styleChoices = page.getByRole("group", { name: "Style" });
   const gridSummary = page.getByTestId("grid-summary");
-  await expect(gridSummary).toHaveText("9 artists · 8 styles");
+  await expect(gridSummary).toHaveText("10 artists · 8 styles");
   await expect(gridSummary).not.toContainText("BPM");
   await genreChoices.getByRole("button", { name: "Trance", exact: true }).click();
   await expect(styleChoices.getByRole("status")).toHaveText("Showing all Trance styles");
@@ -347,8 +347,8 @@ test("filters the grid to artists compatible with the selected genre and style",
     "aria-pressed",
     "true"
   );
-  await expect(grid.getByRole("article")).toHaveCount(9);
-  await expect(gridSummary).toHaveText("9 artists · 8 styles");
+  await expect(grid.getByRole("article")).toHaveCount(10);
+  await expect(gridSummary).toHaveText("10 artists · 8 styles");
   await expect(
     page.locator("#artist-filters").getByRole("button", { name: "Clear all filters" })
   ).toHaveCount(0);
@@ -388,7 +388,7 @@ test("orders partial style matches by the canonical sound spectrum", async ({ pa
   await styleChoices.getByRole("button", { name: "Progressive Trance", exact: true }).click();
 
   const cards = page.getByTestId("artist-grid").getByRole("article");
-  await expect(cards).toHaveCount(9);
+  await expect(cards).toHaveCount(10);
   await expect(cards.nth(0)).toContainText("Mr B");
   await expect(cards.nth(1)).toContainText("C-Systems");
   await expect(cards.nth(2)).toContainText("DIM3NSION");
@@ -577,7 +577,7 @@ test("shares name filters with a selectable BPM-ordered spectrum", async ({ page
   await expect(spectrum.locator('[data-bpm-tick][data-major="true"]')).toHaveCount(5);
   await expect(spectrum.locator('[data-bpm-tick][data-major="false"]')).toHaveCount(16);
   await expect(page.getByTestId("spectrum-summary")).toContainText(
-    "9 artists · 8 styles · 122–155 BPM"
+    "10 artists · 8 styles · 122–155 BPM"
   );
   await expect(
     spectrum.getByRole("heading", { name: "Trance", exact: true }).first()

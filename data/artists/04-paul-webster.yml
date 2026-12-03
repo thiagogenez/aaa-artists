@@ -1,0 +1,33 @@
+name: Paul Webster
+artistType: solo
+disabled: false               # set to true to hide this artist from the site
+slug: paul-webster
+genre: Uplifting / Tech Trance
+tagline: Uplifting, vocal and tech-driven trance from Ireland
+bio: >-
+  Paul Webster has been forging a legacy in trance music brick-by-brick for the past two decades.
+  His dense catalogue is teeming with uplifting, vocal, and tech-driven trance tracks that have
+  nestled into the hearts of fans worldwide.
+
+  Renowned for his emotionally charged tracks, the Irish sensation has had the pleasure of
+  releasing alongside scene all-stars & riding the momentum of his single “Holding the Light”
+  with Bo Bruce, along with a standout remix of Ben Gold’s “Rest of Our Lives”.
+
+  Paul has firmly established himself as a consistent force in the Trance scene for many years.
+  Both releases amassed millions of streams, secured Beatport No.1s, and earned two Top 10
+  placements in the prestigious A State of Trance Tune of the Year award. With appearances at
+  major festivals including Dreamstate Europe, Luminosity, and Rong Malta, Paul enters 2027 in
+  exceptional form.
+image: /artists/paul-webster.jpg
+soundProfiles:
+  - style: uplifting-trance
+    bpm: { min: 136, max: 142 }
+    moments: [peak-time, closing]
+  - style: tech-trance
+    bpm: { min: 138, max: 144 }
+    moments: [peak-time]
+socials:
+  instagram: https://www.instagram.com/paulwebsterofficial/
+  soundcloud: https://soundcloud.com/paulwebster
+  spotify: https://open.spotify.com/artist/2xxQ1Dy2fyyhVqJodKB4OC
+  beatport: https://www.beatport.com/artist/paul-webster/38461
