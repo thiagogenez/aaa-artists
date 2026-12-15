@@ -168,13 +168,13 @@ test("shows the refreshed roster profiles and preserves biography paragraphs", a
   await expect(page.getByText("DIM3NSION", { exact: true })).toBeVisible();
   await expect(page.getByText("Steve Dekay", { exact: true })).toBeVisible();
 
+  // #214: the featured tiles are the first four artists A–Z with a portrait.
   await page.goto("/");
   const featuredArtists = page.getByTestId("featured-artists");
-  await expect(featuredArtists.getByText("DIM3NSION", { exact: true })).toHaveCount(1);
-  await expect(featuredArtists.getByText("Paul Webster", { exact: true })).toHaveCount(1);
-  await expect(featuredArtists.getByText("Steve Dekay", { exact: true })).toHaveCount(0);
-  await expect(featuredArtists.getByText("FROGR", { exact: true })).toHaveCount(0);
-  await expect(featuredArtists.getByText("Krevix", { exact: true })).toHaveCount(0);
+  for (const name of ["C-Systems", "DIM3NSION", "FROGR", "Krevix"])
+    await expect(featuredArtists.getByText(name, { exact: true })).toHaveCount(1);
+  for (const name of ["Paul Webster", "Steve Dekay", "Xijaro & Pitch"])
+    await expect(featuredArtists.getByText(name, { exact: true })).toHaveCount(0);
 
   await page.goto("/artist/dim3nsion");
   await expect(page.getByRole("heading", { name: "DIM3NSION" })).toBeVisible();

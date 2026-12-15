@@ -14,10 +14,7 @@ export const metadata = createPageMetadata({
 });
 
 export default function ContactPage() {
-  // Only what the roster rows and back link show reaches the client.
-  // Alphabetical, as in the approved prototype, so a promoter finds a name quickly.
-  const roster = artists
-    .map(({ name, slug, genre, image }) => ({ name, slug, genre, image }))
-    .sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
+  // Only what the roster rows show reaches the client; data/artists already sorts A–Z.
+  const roster = artists.map(({ name, slug, genre, image }) => ({ name, slug, genre, image }));
   return <ContactView roster={roster} />;
 }

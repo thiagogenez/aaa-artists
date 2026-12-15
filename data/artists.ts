@@ -60,7 +60,11 @@ export interface Artist {
   gigs: Gig[];
 }
 
-export const artists: Artist[] = data as Artist[];
+// Every page lists artists A–Z by name (#214): a neutral rule, so no artist's position is an
+// editorial choice. Case and accents are ignored; file prefixes do not affect the order.
+export const artists: Artist[] = [...(data as Artist[])].sort((a, b) =>
+  a.name.localeCompare(b.name, "en", { sensitivity: "base" })
+);
 
 export function getArtistBySlug(slug: string): Artist | undefined {
   return artists.find((a) => a.slug === slug);
