@@ -1,5 +1,6 @@
 import {
   BOOKING_LIMITS,
+  BPM_VALUES,
   BUDGET_RANGES,
   CAPACITY_RANGES,
   CURRENCY_CODES,
@@ -9,11 +10,16 @@ import {
   EMAIL_PATTERN,
   EVENT_TYPES,
   HEAR_ABOUT_OPTIONS,
+  SET_ROLES,
+  SET_STYLES,
+  TEMPO_BANDS,
   TICKETING_OPTIONS,
   TIME_PATTERN,
   UUID_PATTERN,
   durationBetween,
+  finishAfter,
   formatDuration,
+  tempoLabel,
 } from "../config/booking.js";
 import { BOOKING_EMAIL, SITE_HOSTNAME, SITE_NAME } from "../config/site.js";
 
@@ -31,6 +37,10 @@ const ALLOWED_TICKETING = new Set(TICKETING_OPTIONS);
 const ALLOWED_CURRENCIES = new Set(CURRENCY_CODES);
 const ALLOWED_BUDGETS = new Set(BUDGET_RANGES);
 const ALLOWED_REFERRALS = new Set(HEAR_ABOUT_OPTIONS);
+const ALLOWED_ROLES = new Set(SET_ROLES);
+const ALLOWED_STYLES = new Set(SET_STYLES);
+const ALLOWED_TEMPO_BANDS = new Set([...TEMPO_BANDS.map((band) => band.id), "custom"]);
+const ALLOWED_BPM = new Set(BPM_VALUES);
 const LOG_DETAIL_FIELDS = ["scope", "missing", "reason"];
 
 /** Build the complete allowlisted payload for a retained booking log. Enquiry fields,
@@ -75,34 +85,87 @@ function validDate(value) {
   return !Number.isNaN(date.valueOf()) && date.toISOString().startsWith(value);
 }
 
+function optionalTime(value) {
+  const time = text(value, 5);
+  return time === null || (time && !TIME_PATTERN.test(time)) ? null : time;
+}
+
+// A booking is a named artist or an AAA recommendation slot. Legacy items carry
+// timingMode "duration" or "times"; Booking Concierge items (#107) omit it and send an
+// optional start time and an optional set length, plus optional sound preferences.
+function validateBooking(item) {
+  if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+  if (item.recommendation !== undefined && typeof item.recommendation !== "boolean") return null;
+  const recommendation = item.recommendation === true;
+  const artist = singleLine(item.artist, BOOKING_LIMITS.artist, !recommendation);
+  const note = text(item.note, BOOKING_LIMITS.recommendationNote);
+  if (artist === null || note === null) return null;
+  if (recommendation ? artist : note) return null;
+
+  const startTime = optionalTime(item.startTime);
+  const finishTime = optionalTime(item.finishTime);
+  const durationMinutes = text(item.durationMinutes, 3);
+  if (startTime === null || finishTime === null || durationMinutes === null) return null;
+  const timingMode = item.timingMode === undefined ? "set" : item.timingMode;
+  if (timingMode === "duration") {
+    if (!ALLOWED_DURATIONS.has(durationMinutes)) return null;
+    if (Boolean(startTime) !== Boolean(finishTime)) return null;
+  } else if (timingMode === "times") {
+    if (Boolean(startTime) !== Boolean(finishTime)) return null;
+    if (startTime && !durationBetween(startTime, finishTime)) return null;
+  } else if (timingMode === "set") {
+    // Start and length are each optional; the finish is always derived, never sent.
+    if (finishTime || (durationMinutes && !ALLOWED_DURATIONS.has(durationMinutes))) return null;
+  } else return null;
+
+  const role = optionalAllowed(singleLine(item.role, 20), ALLOWED_ROLES);
+  const style = optionalAllowed(singleLine(item.style, 30), ALLOWED_STYLES);
+  const tempoBand = optionalAllowed(singleLine(item.tempoBand, 20), ALLOWED_TEMPO_BANDS);
+  const bpmMin = optionalAllowed(singleLine(item.bpmMin, 3), ALLOWED_BPM);
+  const bpmMax = optionalAllowed(singleLine(item.bpmMax, 3), ALLOWED_BPM);
+  if ([role, style, tempoBand, bpmMin, bpmMax].includes(null)) return null;
+  if (tempoBand !== "custom" && (bpmMin || bpmMax)) return null;
+  if (bpmMin && bpmMax && Number(bpmMax) < Number(bpmMin)) return null;
+
+  const b2b = item.b2b === undefined || item.b2b === null ? null : item.b2b;
+  if (b2b !== null && !(Number.isInteger(b2b) && b2b >= 1 && b2b <= BOOKING_LIMITS.artists))
+    return null;
+
+  return {
+    artist,
+    recommendation,
+    note,
+    timingMode,
+    durationMinutes,
+    startTime,
+    finishTime,
+    role,
+    style,
+    tempoBand,
+    bpmMin,
+    bpmMax,
+    b2b,
+  };
+}
+
 function validateBookings(value) {
   if (!Array.isArray(value) || value.length < 1 || value.length > BOOKING_LIMITS.artists)
     return null;
   const seen = new Set();
+  const groups = new Map();
   const bookings = [];
-
   for (const item of value) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) return null;
-    const artist = singleLine(item.artist, BOOKING_LIMITS.artist, true);
-    const timingMode =
-      item.timingMode === "duration" || item.timingMode === "times" ? item.timingMode : null;
-    const durationMinutes = text(item.durationMinutes, 3);
-    const startTime = text(item.startTime, 5);
-    const finishTime = text(item.finishTime, 5);
-    if (!artist || !timingMode || seen.has(artist)) return null;
-    if (
-      startTime === null ||
-      finishTime === null ||
-      (startTime && !TIME_PATTERN.test(startTime)) ||
-      (finishTime && !TIME_PATTERN.test(finishTime))
-    )
-      return null;
-    if (timingMode === "duration" && !ALLOWED_DURATIONS.has(durationMinutes)) return null;
-    if (timingMode === "times" && Boolean(startTime) !== Boolean(finishTime)) return null;
-    if (timingMode === "times" && startTime && !durationBetween(startTime, finishTime)) return null;
-    seen.add(artist);
-    bookings.push({ artist, timingMode, durationMinutes, startTime, finishTime });
+    const booking = validateBooking(item);
+    if (!booking) return null;
+    if (booking.artist) {
+      if (seen.has(booking.artist)) return null;
+      seen.add(booking.artist);
+    }
+    if (booking.b2b !== null) groups.set(booking.b2b, (groups.get(booking.b2b) ?? 0) + 1);
+    bookings.push(booking);
   }
+  // A B2B is two or more acts playing together; a group of one is malformed.
+  if ([...groups.values()].some((size) => size < 2)) return null;
   return bookings;
 }
 
@@ -139,14 +202,18 @@ function validatePayload(input) {
   const whatsappUsername = singleLine(input.whatsappUsername, BOOKING_LIMITS.whatsappUsername);
   if (phone && !E164_PATTERN.test(phone)) return null;
   if (whatsappNumber && !E164_PATTERN.test(whatsappNumber)) return null;
-  if (whatsappNumber && whatsappUsername) return null;
   if (whatsappUsername && !/^@[^@\s]{1,64}$/.test(whatsappUsername)) return null;
+
+  const eventStart = optionalTime(input.eventStart);
+  const eventEnd = optionalTime(input.eventEnd);
 
   const fields = {
     name,
     email,
     submissionId,
     eventDate,
+    eventStart,
+    eventEnd,
     bookings,
     contactToDiscuss,
     turnstileToken: turnstileToken ?? "",
@@ -264,26 +331,82 @@ function enquirySubject(payload) {
   if (payload.contactToDiscuss) {
     return `Booking enquiry [${payload.submissionId.slice(0, 8).toUpperCase()}]: Artist to discuss`;
   }
-  const artistNames = payload.bookings.map((booking) => booking.artist);
-  const subjectArtists =
+  const artistNames = payload.bookings.map((booking) => booking.artist).filter(Boolean);
+  const suggested = payload.bookings.filter((booking) => booking.recommendation).length;
+  const namedArtists =
     artistNames.length > 2
       ? `${artistNames.slice(0, 2).join(", ")} +${artistNames.length - 2}`
       : artistNames.join(", ");
+  const subjectArtists = [namedArtists, suggested ? `${suggested} suggested by AAA` : ""]
+    .filter(Boolean)
+    .join(", ");
   return `Booking enquiry [${payload.submissionId.slice(0, 8).toUpperCase()}]${subjectArtists ? `: ${subjectArtists}` : ""}`;
 }
 
-function enquiryDetails(payload) {
-  const schedule = payload.bookings
-    .map((booking, index) => {
-      if (booking.timingMode === "duration") {
-        return `${index + 1}. ${booking.artist} — ${formatDuration(booking.durationMinutes)} set · times TBC`;
-      }
-      const duration = booking.startTime
-        ? durationBetween(booking.startTime, booking.finishTime)
-        : "";
-      return `${index + 1}. ${booking.artist}${booking.startTime ? ` — ${booking.startTime}–${booking.finishTime} — ${duration}` : " — Exact times TBC"}`;
+function legacySchedule(booking, index) {
+  if (booking.timingMode === "duration") {
+    return `${index + 1}. ${booking.artist} — ${formatDuration(booking.durationMinutes)} set · times TBC`;
+  }
+  const duration = booking.startTime ? durationBetween(booking.startTime, booking.finishTime) : "";
+  return `${index + 1}. ${booking.artist}${booking.startTime ? ` — ${booking.startTime}–${booking.finishTime} — ${duration}` : " — Exact times TBC"}`;
+}
+
+function setTime({ startTime, durationMinutes }) {
+  if (startTime && durationMinutes)
+    return `${startTime}–${finishAfter(startTime, durationMinutes)} (${formatDuration(durationMinutes)})`;
+  if (startTime) return `from ${startTime}`;
+  if (durationMinutes) return `${formatDuration(durationMinutes)} set · time TBC`;
+  return "time TBC";
+}
+
+function actName(members) {
+  const name = members
+    .map((booking) =>
+      booking.recommendation
+        ? `an artist suggested by AAA${booking.note ? ` (“${booking.note}”)` : ""}`
+        : booking.artist
+    )
+    .join(" b2b ");
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+// One line per act: B2B members share a line, their set time and their sound.
+function conciergeSchedule(bookings) {
+  const acts = [];
+  const groups = new Map();
+  for (const booking of bookings) {
+    const group = typeof booking.b2b === "number" ? booking.b2b : null;
+    if (group !== null && groups.has(group)) groups.get(group).push(booking);
+    else {
+      const act = [booking];
+      acts.push(act);
+      if (group !== null) groups.set(group, act);
+    }
+  }
+  return acts
+    .map((members, index) => {
+      const [lead] = members;
+      const sound = [lead.role, lead.style, tempoLabel(lead.tempoBand, lead.bpmMin, lead.bpmMax)]
+        .filter(Boolean)
+        .join(" · ");
+      return `${index + 1}. ${actName(members)} — ${setTime(lead)}${sound ? ` · ${sound}` : ""}`;
     })
     .join("\n");
+}
+
+function eventHours({ eventStart, eventEnd }) {
+  if (eventStart && eventEnd) return `${eventStart}–${eventEnd}`;
+  if (eventStart) return `from ${eventStart}`;
+  if (eventEnd) return `until ${eventEnd}`;
+  return "";
+}
+
+function enquiryDetails(payload) {
+  const legacy = (booking) => booking.timingMode === "duration" || booking.timingMode === "times";
+  const schedule = payload.bookings.every(legacy)
+    ? payload.bookings.map(legacySchedule).join("\n")
+    : conciergeSchedule(payload.bookings);
+  const hours = eventHours(payload);
   const location = [payload.venue, payload.city, payload.country].filter(Boolean).join(", ");
   const budget = payload.budgetRange
     ? payload.budgetRange === "Prefer to discuss"
@@ -305,6 +428,7 @@ function enquiryDetails(payload) {
     ...(payload.eventName && { "Event name": payload.eventName }),
     ...(payload.eventType && { "Event type": payload.eventType }),
     "Event date": payload.eventDate,
+    ...(hours && { "Event hours": hours }),
     ...(location && { Location: location }),
     ...(payload.capacity && { "Expected capacity": payload.capacity }),
     ...(payload.ticketing && { Ticketing: payload.ticketing }),
