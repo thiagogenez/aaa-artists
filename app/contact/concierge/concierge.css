@@ -940,7 +940,7 @@ html.light .concierge {
     gap: 6px 12px;
   }
 
-  .detail-fields > :has([data-set-field="band"]) {
+  .detail-fields > :has([data-set-field="tempoBand"]) {
     grid-column: span 2;
   }
 
@@ -992,7 +992,7 @@ html.light .concierge {
     .detail-fields {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .detail-fields > :has([data-set-field="band"]) {
+    .detail-fields > :has([data-set-field="tempoBand"]) {
       grid-column: 1 / -1;
     }
     .set-summary,

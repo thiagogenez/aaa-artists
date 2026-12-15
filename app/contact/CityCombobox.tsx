@@ -126,6 +126,8 @@ export default function CityCombobox({
   const requestId = useRef(0);
   const mounted = useRef(true);
   const loadingRef = useRef(false);
+  // The close scheduled on blur must not fire after the visitor has come back to the field.
+  const closeTimer = useRef<number | undefined>(undefined);
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [cities, setCities] = useState<CityEntry[]>([]);
@@ -204,6 +206,7 @@ export default function CityCombobox({
         placeholder={country ? `Start typing a city in ${country}…` : "Choose a country first"}
         value={value}
         onFocus={() => {
+          window.clearTimeout(closeTimer.current);
           setOpen(true);
           setActiveIndex(0);
           void loadCities();
@@ -215,7 +218,7 @@ export default function CityCombobox({
           void loadCities();
         }}
         onBlur={() => {
-          window.setTimeout(() => setOpen(false), 120);
+          closeTimer.current = window.setTimeout(() => setOpen(false), 120);
         }}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown" && matches.length) {

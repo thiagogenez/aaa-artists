@@ -503,6 +503,7 @@ function SetDetailsPanel({
       <select
         className="select"
         id={`${id}-${key}`}
+        data-set-field={key}
         value={set[key]}
         onChange={(e) => onChange({ [key]: e.target.value })}
       >
