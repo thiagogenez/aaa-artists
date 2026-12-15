@@ -2,11 +2,12 @@
 
 All artist content lives here — **one YAML file per artist** (e.g. `01-xijaro-pitch.yml`).
 YAML is forgiving: no braces, no quoting everything, and you can leave `# comments`.
-The number prefix (`01-`, `02-`, …) sets the display order on the `/artists` page.
+Artists are listed A–Z by name on every page; the number prefix (`01-`, `02-`, …) only keeps the
+folder tidy and does not affect the order.
 
 ## Workflow
 
-1. Edit a `.yml` file (or copy one to add a new artist — give it the next number).
+1. Edit a `.yml` file (or copy one to add a new artist — the next number is fine).
 2. Run **`npm run check`** any time to validate — it tells you exactly which file/field
    is wrong before anything breaks.
 3. `npm run dev` / `npm run build` automatically regenerates `data/artists.data.json`

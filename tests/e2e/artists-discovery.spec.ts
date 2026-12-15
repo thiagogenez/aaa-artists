@@ -15,6 +15,20 @@ async function bringIntoStableViewport(locator: Locator) {
   await expect(locator).toBeInViewport();
 }
 
+test("lists the roster A–Z by name (#214)", async ({ page }) => {
+  await page.goto("/artists");
+  const grid = page.getByTestId("artist-grid");
+  await expect(grid.getByRole("article")).toHaveCount(10);
+  const names = await grid
+    .getByRole("article")
+    .evaluateAll((cards) =>
+      cards.map((card) => card.querySelector("img")?.getAttribute("alt") ?? "")
+    );
+  const sorted = [...names].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" }));
+  expect(names.every(Boolean)).toBe(true);
+  expect(names).toEqual(sorted);
+});
+
 test("filters by multiple artist names with an accessible autocomplete", async ({ page }) => {
   await openArtistDiscovery(page);
   const filterToggle = page.getByRole("button", { name: /Filters/ });
@@ -198,7 +212,7 @@ test("filters the grid to artists compatible with the selected genre and style",
   const genreChoices = page.getByRole("group", { name: "Genre" });
   const styleChoices = page.getByRole("group", { name: "Style" });
   const gridSummary = page.getByTestId("grid-summary");
-  await expect(gridSummary).toHaveText("10 artists · 8 styles");
+  await expect(gridSummary).toHaveText("10 artists · 8 styles · A–Z");
   await expect(gridSummary).not.toContainText("BPM");
   await genreChoices.getByRole("button", { name: "Trance", exact: true }).click();
   await expect(styleChoices.getByRole("status")).toHaveText("Showing all Trance styles");
@@ -290,7 +304,7 @@ test("filters the grid to artists compatible with the selected genre and style",
   });
 
   await expect(page.getByText("1 artist", { exact: true })).toHaveCount(0);
-  await expect(gridSummary).toHaveText("1 artist · 3 styles");
+  await expect(gridSummary).toHaveText("1 artist · 3 styles · best match first, then A–Z");
   await expect(
     page.locator("#artist-filters").getByRole("button", { name: "Clear all filters" })
   ).toBeVisible();
@@ -348,7 +362,7 @@ test("filters the grid to artists compatible with the selected genre and style",
     "true"
   );
   await expect(grid.getByRole("article")).toHaveCount(10);
-  await expect(gridSummary).toHaveText("10 artists · 8 styles");
+  await expect(gridSummary).toHaveText("10 artists · 8 styles · A–Z");
   await expect(
     page.locator("#artist-filters").getByRole("button", { name: "Clear all filters" })
   ).toHaveCount(0);
@@ -366,13 +380,17 @@ test("ranks artists matching every selected style before partial matches", async
   await styleChoices.getByRole("button", { name: "Progressive Trance", exact: true }).click();
   await styleChoices.getByRole("button", { name: "Uplifting Trance", exact: true }).click();
 
+  // Equal matches fall back to A–Z (#214).
   const cards = page.getByTestId("artist-grid").getByRole("article");
   await expect(cards.nth(0)).toContainText("C-Systems");
   await expect(cards.nth(1)).toContainText("DIM3NSION");
-  await expect(cards.nth(2)).toContainText("Thiago Genez");
-  await expect(cards.nth(3)).toContainText("Krevix");
-  await expect(cards.nth(4)).toContainText("Mr B");
-  await expect(cards.nth(5)).toContainText("Xijaro & Pitch");
+  await expect(cards.nth(2)).toContainText("Krevix");
+  await expect(cards.nth(3)).toContainText("Mr B");
+  await expect(cards.nth(4)).toContainText("Thiago Genez");
+  await expect(cards.nth(5)).toContainText("Paul Webster");
+  await expect(cards.nth(6)).toContainText("SAGO");
+  await expect(cards.nth(7)).toContainText("Steve Dekay");
+  await expect(cards.nth(8)).toContainText("Xijaro & Pitch");
 });
 
 test("orders partial style matches by the canonical sound spectrum", async ({ page }) => {
@@ -392,12 +410,12 @@ test("orders partial style matches by the canonical sound spectrum", async ({ pa
   await expect(cards.nth(0)).toContainText("Mr B");
   await expect(cards.nth(1)).toContainText("C-Systems");
   await expect(cards.nth(2)).toContainText("DIM3NSION");
-  await expect(cards.nth(3)).toContainText("Thiago Genez");
-  await expect(cards.nth(4)).toContainText("Krevix");
-  await expect(cards.nth(5)).toContainText("Xijaro & Pitch");
-  await expect(cards.nth(6)).toContainText("Steve Dekay");
-  await expect(cards.nth(7)).toContainText("FROGR");
-  await expect(cards.nth(8)).toContainText("SAGO");
+  await expect(cards.nth(3)).toContainText("Krevix");
+  await expect(cards.nth(4)).toContainText("Thiago Genez");
+  await expect(cards.nth(5)).toContainText("FROGR");
+  await expect(cards.nth(6)).toContainText("SAGO");
+  await expect(cards.nth(7)).toContainText("Steve Dekay");
+  await expect(cards.nth(8)).toContainText("Xijaro & Pitch");
 });
 
 test("uses the restrained color treatment across themes", async ({ page }) => {

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
+import SiteFooterGate from "@/components/SiteFooterGate";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import {
   SITE_URL,
@@ -100,7 +101,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <main id="main" className="pt-[var(--nav-h)]">
             {children}
           </main>
-          <Footer />
+          <SiteFooterGate>
+            <Footer />
+          </SiteFooterGate>
         </ThemeProvider>
       </body>
     </html>

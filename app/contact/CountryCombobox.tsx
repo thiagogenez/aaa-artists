@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { COUNTRIES } from "@/data/formOptions";
 import "intl-tel-input/styles";
 
@@ -75,6 +75,8 @@ export default function CountryCombobox({ value, onChange, error, ...rest }: Cou
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  // The close scheduled on blur must not fire after the visitor has come back to the field.
+  const closeTimer = useRef<number | undefined>(undefined);
 
   const normalized = query.trim().toLowerCase();
   const selectedIso = countryIso(value);
@@ -117,6 +119,7 @@ export default function CountryCombobox({ value, onChange, error, ...rest }: Cou
         placeholder="Start typing a country…"
         value={open ? query : value}
         onFocus={() => {
+          window.clearTimeout(closeTimer.current);
           setQuery("");
           setOpen(true);
           setActiveIndex(0);
@@ -128,7 +131,7 @@ export default function CountryCombobox({ value, onChange, error, ...rest }: Cou
         }}
         onBlur={() => {
           // Allow pointer selection to run before the popup closes.
-          window.setTimeout(() => {
+          closeTimer.current = window.setTimeout(() => {
             setOpen(false);
             setQuery("");
           }, 120);
