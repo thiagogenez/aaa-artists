@@ -456,6 +456,43 @@ test.describe("booking concierge: event", () => {
     await setTime("Thiago Genez", "21:00", "60");
     await expect(warnings.filter({ hasText: "Outside event hours" })).toHaveCount(1);
   });
+
+  test("labels the rest of the bill as non-AAA artists", async ({ page }) => {
+    await openContact(page);
+    await chooseArtists(page, 1);
+    await toEvent(page);
+    await expect(page.getByLabel("Non-AAA artists on the bill")).toHaveAttribute(
+      "placeholder",
+      "Names of other acts playing, if known"
+    );
+  });
+
+  test("gives every booking field one 44 px height (#215)", async ({ page }) => {
+    await openContact(page);
+    await chooseArtists(page, 1);
+    await toEvent(page);
+    await setDetails(page, (await planRows(page))[0]);
+    const heights = async () =>
+      page
+        .locator(
+          ".work-area :is(input:not([type=checkbox]):not([type=hidden]):not([name=website]), select)"
+        )
+        .evaluateAll((fields) =>
+          fields
+            .filter((field) => (field as HTMLElement).offsetParent)
+            .map(
+              (field) =>
+                `${field.id || field.getAttribute("aria-label") || field.tagName}: ${Math.round(field.getBoundingClientRect().height)}`
+            )
+        );
+    const eventFields = await heights();
+    expect(eventFields.length).toBeGreaterThan(8);
+    for (const field of eventFields) expect(field).toMatch(/: 44$/);
+    await toContact(page);
+    const contactFields = await heights();
+    expect(contactFields.length).toBeGreaterThan(3);
+    for (const field of contactFields) expect(field).toMatch(/: 44$/);
+  });
 });
 
 test.describe("booking concierge: contact and review", () => {
@@ -558,7 +595,7 @@ test.describe("booking concierge: contact and review", () => {
     await expect(review).toContainText(/Date\s*TBC/);
     await expect(review).toContainText(/Event hours\s*TBC/);
     await expect(review).toContainText(
-      /Not added yet\s*Event · Type · Venue · Location · Ticketing · Other artists/
+      /Not added yet\s*Event · Type · Venue · Location · Ticketing · Non-AAA artists/
     );
     for (const [label, hash] of [
       ["Edit artists", "#artists"],

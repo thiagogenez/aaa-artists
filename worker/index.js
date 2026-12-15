@@ -433,7 +433,7 @@ function enquiryDetails(payload) {
     ...(payload.capacity && { "Expected capacity": payload.capacity }),
     ...(payload.ticketing && { Ticketing: payload.ticketing }),
     ...(budget && { "Budget / fee offer": budget }),
-    ...(payload.lineup && { "Other artists on the bill": payload.lineup }),
+    ...(payload.lineup && { "Non-AAA artists on the bill": payload.lineup }),
     ...(payload.hearAbout && { "How they heard about us": payload.hearAbout }),
     ...(payload.message && { Message: payload.message }),
   };

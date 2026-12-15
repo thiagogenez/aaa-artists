@@ -378,7 +378,7 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
               </select>
             </label>
             <label className="field field-wide">
-              <span className="field-label">Other artists on the bill</span>
+              <span className="field-label">Non-AAA artists on the bill</span>
               <textarea
                 className="textarea"
                 rows={2}
