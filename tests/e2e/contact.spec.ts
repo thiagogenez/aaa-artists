@@ -175,6 +175,42 @@ test.describe("booking concierge: artists", () => {
     await expect(recommend).toBeChecked();
     await expect(recommend).toBeFocused();
   });
+
+  test("keeps Continue on screen and the focused row clear of the sticky bars", async ({
+    page,
+  }) => {
+    await openContact(page);
+    await chooseArtists(page, 2);
+    const recommend = page.getByRole("checkbox", { name: "Ask AAA for recommendations" });
+    // Reach the row with Tab, as a keyboard user does, so the browser scrolls it into view.
+    const names = await rosterNames(page);
+    await artistBox(page, names[names.length - 1]).focus();
+    await page.keyboard.press("Tab");
+    await expect(recommend).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(recommend).toBeChecked();
+    const viewport = page.viewportSize() ?? { width: 0, height: 0 };
+    // The site scrolls smoothly, so measure once the focus scroll has settled.
+    const clearance = () =>
+      page.evaluate(() => {
+        const box = (element: Element | null) => element?.getBoundingClientRect();
+        const choice = box(document.querySelector("#recommendation"));
+        const banner = box(document.querySelector("header"));
+        const dock = box(document.querySelector(".quote-continue"));
+        if (!choice || !banner || !dock) return "missing";
+        if (choice.top < Math.max(0, banner.bottom) - 1) return "under the site header";
+        if (choice.bottom > dock.top + 1) return "under the Continue bar";
+        return "clear";
+      });
+    await expect.poll(clearance).toBe("clear");
+
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+    const next = await page.getByRole("button", { name: "Continue to event" }).boundingBox();
+    expect(
+      next !== null && next.y >= 0 && next.y + next.height <= viewport.height,
+      "Continue off screen"
+    ).toBe(true);
+  });
 });
 
 test.describe("booking concierge: event", () => {
