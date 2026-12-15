@@ -416,33 +416,35 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
               </button>
             </div>
           )}
-          <section
-            className={`stage-card${picking ? " is-picking" : ""}`}
-            aria-labelledby="stage-panel-title"
-          >
-            <ul className="stage-artists">{lineup.map(renderRow)}</ul>
-            {picking && (
-              // biome-ignore lint/a11y/useSemanticElements: a labelled group for the B2B selection actions
-              <div className="b2b-bar" role="group" aria-label="B2B selection">
-                <span>
-                  {picking.length < 2
-                    ? "Select 2 or more artists to play B2B."
-                    : `${lineup.filter((act) => picking.includes(act[0].id)).flat().length} artists selected`}
-                </span>
-                <button
-                  type="button"
-                  className="button button-primary"
-                  disabled={picking.length < 2}
-                  onClick={() => join(picking)}
-                >
-                  Make B2B
-                </button>
-                <button type="button" className="button" onClick={() => setPicking(null)}>
-                  Cancel
-                </button>
-              </div>
-            )}
-          </section>
+          <div className="stage-cards">
+            <section
+              className={`stage-card${picking ? " is-picking" : ""}`}
+              aria-labelledby="stage-panel-title"
+            >
+              <ul className="stage-artists">{lineup.map(renderRow)}</ul>
+              {picking && (
+                // biome-ignore lint/a11y/useSemanticElements: a labelled group for the B2B selection actions
+                <div className="b2b-bar" role="group" aria-label="B2B selection">
+                  <span>
+                    {picking.length < 2
+                      ? "Select 2 or more artists to play B2B."
+                      : `${lineup.filter((act) => picking.includes(act[0].id)).flat().length} artists selected`}
+                  </span>
+                  <button
+                    type="button"
+                    className="button button-primary"
+                    disabled={picking.length < 2}
+                    onClick={() => join(picking)}
+                  >
+                    Make B2B
+                  </button>
+                  <button type="button" className="button" onClick={() => setPicking(null)}>
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </section>
+          </div>
           {notices.length > 0 && (
             <div className="stage-warnings">
               <div className="timing-notice" aria-live="polite">

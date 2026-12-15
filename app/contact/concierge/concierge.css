@@ -1219,6 +1219,19 @@ html.light .concierge {
     padding-inline: var(--stage-inset);
   }
 
+  /* One stage until #212: no layout title or Add stage footer, so the plan pads itself. */
+  .stage-plan > .stage-cards {
+    padding-block: var(--stage-inset);
+  }
+
+  .stage-plan > .removed-stage {
+    padding-top: var(--stage-inset);
+  }
+
+  .stage-plan > .stage-warnings {
+    padding-bottom: var(--stage-inset);
+  }
+
   .stage-footer {
     display: flex;
     flex-wrap: wrap;

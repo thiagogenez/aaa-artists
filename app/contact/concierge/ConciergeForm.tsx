@@ -901,9 +901,9 @@ function ReviewStep({
                   <span>{String(index + 1).padStart(2, "0")}</span>
                   <strong>{actName(state, act)}</strong>
                   <div>
-                    <span className="review-set">
-                      {summaryParts(act).join(" · ") || "No set details yet"}
-                    </span>
+                    {summaryParts(act).length > 0 && (
+                      <span className="review-set">{summaryParts(act).join(" · ")}</span>
+                    )}
                   </div>
                 </li>
               ))}
