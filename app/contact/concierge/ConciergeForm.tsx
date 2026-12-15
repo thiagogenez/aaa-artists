@@ -870,7 +870,7 @@ function ReviewStep({
     ["Venue", event.venue],
     ["Location", [event.city, event.country].filter(Boolean).join(", ")],
     ["Ticketing", event.ticketing],
-    ["Other artists", event.lineup.trim()],
+    ["Non-AAA artists", event.lineup.trim()],
   ];
   const whatsapp = [
     contact.whatsappSame ? "Same as phone" : "",
