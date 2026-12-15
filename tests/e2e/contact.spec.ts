@@ -1,6 +1,7 @@
 // Booking Concierge (#107). Scenarios ported from the approved prototype's verify.mjs
 // (.impeccable/prototypes/booking-concierge); the multi-stage ones wait for #212.
 import { expect, test, type Locator, type Page } from "playwright/test";
+import { summarise, sweepWidths } from "./widthSweep";
 
 const DRAFT_KEY = "aaa-booking-draft-v2";
 
@@ -153,6 +154,27 @@ test.describe("booking concierge: artists", () => {
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await expect(count).toHaveText(full ?? "", { timeout: 1_000 });
   });
+
+  test("toggles roster rows from the keyboard and ignores unknown artist links", async ({
+    page,
+  }) => {
+    await openContact(page, "/contact?artist=Unknown#review");
+    await expect(
+      page.getByRole("heading", { name: "Which artists would you like to book?" })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("list", { name: "Artists" }).getByRole("checkbox", { checked: true })
+    ).toHaveCount(0);
+    const [first] = await rosterNames(page);
+    await artistBox(page, first).focus();
+    await page.keyboard.press("Space");
+    await expect(artistBox(page, first)).toBeChecked();
+    const recommend = page.getByRole("checkbox", { name: "Ask AAA for recommendations" });
+    await recommend.focus();
+    await page.keyboard.press("Space");
+    await expect(recommend).toBeChecked();
+    await expect(recommend).toBeFocused();
+  });
 });
 
 test.describe("booking concierge: event", () => {
@@ -222,7 +244,7 @@ test.describe("booking concierge: event", () => {
 
     const details = await setDetails(page, first);
     await details.getByLabel("Estimated start").fill("22:00");
-    await details.getByLabel("Length").selectOption("60");
+    await details.getByLabel("Set length").selectOption("60");
     await expect(details.locator(".set-ends")).toHaveText("ends 23:00");
     await details.getByLabel("Role").selectOption("Headline");
     await details.getByLabel("Tempo").selectOption("custom");
@@ -265,9 +287,9 @@ test.describe("booking concierge: event", () => {
     // Back-to-back sets are fine; overlapping ones are flagged with a B2B shortcut.
     let details = await setDetails(page, a);
     await details.getByLabel("Estimated start").fill("22:00");
-    await details.getByLabel("Length").selectOption("60");
+    await details.getByLabel("Set length").selectOption("60");
     details = await setDetails(page, b);
-    await details.getByLabel("Length").selectOption("60");
+    await details.getByLabel("Set length").selectOption("60");
     await details.getByLabel("Estimated start").fill("23:00");
     const warnings = page.locator(".stage-warnings [data-timing-kind]");
     await expect(warnings).toHaveCount(0);
@@ -293,6 +315,112 @@ test.describe("booking concierge: event", () => {
       });
       expect(Math.round(lines), `B2B name wraps at ${width}px`).toBe(1);
     }
+  });
+
+  test("opens one Set details at a time and shows recommendation notes", async ({ page }) => {
+    await openContact(page, "/contact?artist=C-Systems");
+    await page.getByRole("checkbox", { name: "Ask AAA for recommendations" }).check();
+    await toEvent(page);
+
+    const cs = await setDetails(page, "C-Systems");
+    await cs.getByLabel("Estimated start").fill("22:00");
+    await cs.getByLabel("Role").selectOption("Headline");
+    await cs.getByLabel("Tempo").selectOption("driving");
+    await expect(planRow(page, "C-Systems").locator("[data-set-summary]")).toHaveText(
+      "from 22:00 · Headline · Driving · 128–134"
+    );
+    const help = await setDetails(page, "Artist recommendation");
+    await expect(page.locator(".set-details")).toHaveCount(1);
+    await expect(planRow(page, "C-Systems").locator(".set-details")).toHaveCount(0);
+    await help
+      .getByLabel("What sound do you have in mind?")
+      .fill("Melodic trance for the opening set");
+    await help.getByLabel("Tempo").selectOption("custom");
+    await help.getByLabel("BPM from").selectOption("150");
+    expect(await help.getByLabel("BPM to").locator("option").allInnerTexts()).not.toContain("145");
+    await help.getByLabel("BPM to").selectOption("160");
+    await help.getByLabel("BPM from").selectOption("165");
+    await expect(help.getByLabel("BPM to")).toHaveValue("");
+    await help.getByLabel("BPM from").selectOption("140");
+    await help.getByLabel("BPM to").selectOption("150");
+    await expect(planRow(page, "Artist recommendation").locator("[data-set-summary]")).toHaveText(
+      "140–150 BPM · “Melodic trance for the opening set”"
+    );
+  });
+
+  test("grows a B2B, lets recommendations join, and splits with each time kept", async ({
+    page,
+  }) => {
+    await openContact(page);
+    for (const name of ["C-Systems", "Thiago Genez", "Mr B", "SAGO"])
+      await artistBox(page, name).check();
+    await page.getByRole("checkbox", { name: "Ask AAA for recommendations" }).check();
+    await toEvent(page);
+
+    await makeB2b(page, ["C-Systems", "Thiago Genez"]);
+    const duo = "C-Systems b2b Thiago Genez";
+    const details = await setDetails(page, duo);
+    await details.getByLabel("Estimated start").fill("22:00");
+    await details.getByLabel("Set length").selectOption("150");
+    await expect(planRow(page, duo)).toContainText("–00:30");
+
+    await makeB2b(page, [duo, "Mr B"]);
+    const trio = `${duo} b2b Mr B`;
+    await expect(planRow(page, trio)).toContainText("–00:30");
+    // Q41: a recommendation can join a B2B as well.
+    await page.getByRole("button", { name: `Make a B2B with ${trio}`, exact: true }).click();
+    await expect(
+      page.getByRole("checkbox", { name: "Select Artist recommendation for the B2B" })
+    ).toHaveCount(1);
+    await expect(page.getByRole("checkbox", { name: `Select ${trio} for the B2B` })).toBeChecked();
+    await page.getByRole("checkbox", { name: "Select SAGO for the B2B" }).check();
+    await page.getByRole("button", { name: "Make B2B", exact: true }).click();
+    const four = `${trio} b2b SAGO`;
+    expect(await planRows(page)).toEqual([four, "Artist recommendation"]);
+
+    await page.getByRole("button", { name: `Split ${four} into separate sets` }).click();
+    expect((await planRows(page)).slice(0, 4)).toEqual([
+      "C-Systems",
+      "Thiago Genez",
+      "Mr B",
+      "SAGO",
+    ]);
+    await expect(planRow(page, "SAGO")).toContainText("–00:30");
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    expect(await planRows(page)).toEqual([four, "Artist recommendation"]);
+  });
+
+  test("pairs two recommendations and leaves nobody to join on a single act", async ({ page }) => {
+    await openContact(page);
+    await page.getByRole("checkbox", { name: "Ask AAA for recommendations" }).check();
+    await page.getByRole("button", { name: "One more recommendation" }).click();
+    await toEvent(page);
+    await makeB2b(page, ["Recommendation 1", "Recommendation 2"]);
+    expect(await planRows(page)).toEqual(["Recommendation 1 b2b Recommendation 2"]);
+    await expect(page.getByRole("button", { name: /^Make a B2B with/ })).toHaveCount(0);
+  });
+
+  test("flags sets outside the event hours, after midnight included", async ({ page }) => {
+    await openContact(page);
+    for (const name of ["C-Systems", "Thiago Genez"]) await artistBox(page, name).check();
+    await toEvent(page);
+    await page.locator("#event-start").fill("22:00");
+    await page.locator("#event-end").fill("02:00");
+    const setTime = async (name: string, start: string, length: string) => {
+      const details = await setDetails(page, name);
+      await details.getByLabel("Estimated start").fill(start);
+      await details.getByLabel("Set length").selectOption(length);
+      await page.getByRole("button", { name: `Done with ${name}` }).click();
+    };
+    const warnings = page.locator(".stage-warnings [data-timing-kind]");
+    await setTime("C-Systems", "23:00", "120");
+    await expect(warnings).toHaveCount(0);
+    await setTime("Thiago Genez", "01:30", "90");
+    await expect(warnings).toContainText(
+      "Thiago Genez plays outside the event hours (22:00–02:00)."
+    );
+    await setTime("Thiago Genez", "21:00", "60");
+    await expect(warnings.filter({ hasText: "Outside event hours" })).toHaveCount(1);
   });
 });
 
@@ -426,7 +554,7 @@ test.describe("booking concierge: contact and review", () => {
     await makeB2b(page, [a, "Artist recommendation"]);
     const details = await setDetails(page, b);
     await details.getByLabel("Estimated start").fill("21:00");
-    await details.getByLabel("Length").selectOption("90");
+    await details.getByLabel("Set length").selectOption("90");
     await details.getByLabel("Tempo").selectOption("driving");
     await toContact(page);
     await page.locator("#contact-name").fill("Jane Booker");
@@ -469,75 +597,130 @@ test.describe("booking concierge: contact and review", () => {
     await openContact(page);
     for (const name of names) await expect(artistBox(page, name)).toBeChecked();
   });
+
+  test("reviews every detail of a full enquiry", async ({ page }) => {
+    await openContact(page, "/contact?artist=C-Systems");
+    await page.getByRole("checkbox", { name: "Ask AAA for recommendations" }).check();
+    await artistBox(page, "FROGR").check();
+    await artistBox(page, "FROGR").uncheck();
+    await artistBox(page, "Krevix").check();
+    await toEvent(page);
+
+    await page.locator("#event-date").fill("2026-12-01");
+    await page.locator("#event-start").fill("21:00");
+    await page.locator("#event-end").fill("02:00");
+    await page.getByPlaceholder("e.g. Saturday Sessions").fill("AAA Winter Session");
+    const cs = await setDetails(page, "C-Systems");
+    await cs.getByLabel("Estimated start").fill("22:00");
+    await cs.getByLabel("Role").selectOption("Headline");
+    await cs.getByLabel("Tempo").selectOption("driving");
+    const krevix = await setDetails(page, "Krevix");
+    await krevix.getByLabel("Role").selectOption("Support");
+    await krevix.getByLabel("Tempo").selectOption("driving");
+    await krevix.getByLabel("Estimated start").fill("23:30");
+    await krevix.getByLabel("Set length").selectOption("90");
+    const help = await setDetails(page, "Artist recommendation");
+    await help
+      .getByLabel("What sound do you have in mind?")
+      .fill("Melodic trance for the opening set");
+    await help.getByLabel("Tempo").selectOption("custom");
+    await help.getByLabel("BPM from").selectOption("140");
+    await help.getByLabel("BPM to").selectOption("150");
+    await help.getByLabel("Estimated start").fill("21:15");
+
+    await page.getByRole("button", { name: "Next: budget" }).click();
+    expect(new URL(page.url()).hash).toBe("#budget");
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    expect(new URL(page.url()).hash).toBe("#event");
+    await page.getByRole("button", { name: "Next: budget" }).click();
+    await page.getByRole("combobox", { name: "Budget range" }).selectOption("5,000-10,000");
+    await page.getByRole("button", { name: "Next: contact" }).click();
+
+    await page.getByPlaceholder("Your venue, brand or agency").fill("ACME Events");
+    await page.locator("#contact-name").fill("Jane Booker");
+    await page.locator('input[name="email"]').fill("jane@example.com");
+    // A full international number selects the country by itself.
+    await page.locator('input[name="phone"]').fill("+31 6 12345678");
+    await page.getByLabel("This number is on WhatsApp").check();
+    await page.getByRole("button", { name: "Other WhatsApp number" }).click();
+    await page.getByLabel("Other WhatsApp number or @username").fill("@janebooker");
+    await page.getByLabel("How did you hear about AAA?").selectOption("Instagram");
+    await page.getByRole("button", { name: "Review enquiry" }).click();
+
+    await expect(page.locator(".step-header p")).toContainText(
+      "Check everything before you send it"
+    );
+    await expect(page.locator(".review-header h2")).toHaveText([
+      "Artist lineup",
+      "Event",
+      "Total budget",
+      "Contact",
+    ]);
+    const lineup = page.locator(".review-lineup li");
+    await expect(lineup.filter({ hasText: "C-Systems" })).toContainText(
+      "from 22:00 · Headline · Driving · 128–134"
+    );
+    await expect(lineup.filter({ hasText: "Krevix" })).toContainText(
+      "23:30–01:00 (+1 day) · Support · Driving · 128–134"
+    );
+    await expect(lineup.filter({ hasText: "Artist recommendation" })).toContainText(
+      "from 21:15 · 140–150 BPM · “Melodic trance for the opening set”"
+    );
+    const review = page.locator(".review-stack");
+    const text = await review.innerText();
+    expect(text).toMatch(/01 Dec 2026/);
+    expect(text).toMatch(/21:00–02:00/);
+    expect(text).toMatch(/AAA Winter Session/);
+    expect(text).toMatch(/EUR 5,000–10,000/);
+    expect(text).toMatch(/ACME Events/);
+    expect(text).toMatch(/WhatsApp\s+Same as phone · @janebooker/);
+    expect(text).toMatch(/How you heard about AAA\s+Instagram/);
+    expect(text).toMatch(/\+31\s?6\s?1234\s?5678/);
+    expect(text).not.toMatch(/running order|agenda/i);
+
+    // Clearing the date and hours shows them as not confirmed.
+    await page.getByRole("button", { name: "Event, step 2 of 5" }).click();
+    for (const id of ["event-date", "event-start", "event-end"])
+      await page.locator(`#${id}`).fill("");
+    await page.getByRole("button", { name: "Review, step 5 of 5" }).click();
+    const event = await page
+      .locator(".review-section")
+      .filter({ has: page.getByRole("heading", { name: "Event", exact: true }) })
+      .innerText();
+    expect(event).toMatch(/Date\s+TBC/);
+    expect(event).toMatch(/Event hours\s+TBC/);
+    expect(event).not.toMatch(/01 Dec 2026|21:00–02:00/);
+  });
 });
 
-// Every width, not a few device sizes: nothing scrolls sideways and aligned things stay aligned.
+// The prototype's width sweep: every 10 px from 320 to 1920 on every step (shared with #211).
 test("keeps every step inside the viewport and aligned from 320 to 1920 px", async ({ page }) => {
   test.skip(test.info().project.name !== "desktop-chromium", "Resizes one browser");
-  test.setTimeout(120_000);
+  test.setTimeout(300_000);
   await openContact(page);
-  const names = await chooseArtists(page, 2);
+  for (const name of ["C-Systems", "Thiago Genez", "Xijaro & Pitch", "SAGO"])
+    await artistBox(page, name).check();
   await page.getByRole("checkbox", { name: "Ask AAA for recommendations" }).check();
-
-  const widths = [320, 360, 390, 430, 600, 768, 820, 1024, 1280, 1440, 1920];
-  const overflow = () =>
-    page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  const checkSteps = async (step: string, extra?: (width: number) => Promise<void>) => {
-    for (const width of widths) {
-      await page.setViewportSize({ width, height: 900 });
-      expect(await overflow(), `${step} scrolls sideways at ${width}px`).toBeLessThanOrEqual(0);
-      await extra?.(width);
-    }
-  };
-
-  await checkSteps("Artists", async (width) => {
-    // Name and genre share one left edge in every roster row.
-    const misaligned = await page.locator(".roster-row .artist-copy").evaluateAll(
-      (rows) =>
-        rows.filter((row) => {
-          const [name, genre] = [...row.children].map((child) => child.getBoundingClientRect().x);
-          return genre !== undefined && Math.abs(name - genre) > 1;
-        }).length
-    );
-    expect(misaligned, `roster name and genre misaligned at ${width}px`).toBe(0);
-  });
+  const problems = await sweepWidths(page, "Artists");
 
   await toEvent(page);
-  await makeB2b(page, [names[0], names[1]]);
-  await setDetails(page, `${names[0]} b2b ${names[1]}`);
-  await checkSteps("Event", async (width) => {
-    const xs = await page
-      .locator(".event-panel")
-      .evaluateAll((panels) => panels.map((panel) => Math.round(panel.getBoundingClientRect().x)));
-    expect(new Set(xs).size, `event panels misaligned at ${width}px`).toBe(1);
-    // E1: a row's action icons stay on one line.
-    const tops = await page
-      .locator(".set-controls")
-      .first()
-      .locator("button")
-      .evaluateAll((buttons) =>
-        buttons.map((button) => Math.round(button.getBoundingClientRect().top))
-      );
-    expect(new Set(tops).size, `row actions wrap at ${width}px`).toBe(1);
-    const dock = await page
-      .locator(".dock-actions button")
-      .evaluateAll((buttons) =>
-        buttons.map((button) => Math.round(button.getBoundingClientRect().top))
-      );
-    expect(new Set(dock).size, `Back and Next wrap at ${width}px`).toBe(1);
-  });
+  await makeB2b(page, ["C-Systems", "Thiago Genez", "Xijaro & Pitch"]);
+  const details = await setDetails(page, "SAGO");
+  await details.getByLabel("Tempo").selectOption("custom");
+  problems.push(...(await sweepWidths(page, "Event")));
+  await page.getByRole("button", { name: "Make a B2B with SAGO", exact: true }).click();
+  problems.push(...(await sweepWidths(page, "Event while selecting a B2B")));
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
 
   await page.getByRole("button", { name: "Next: budget" }).click();
-  await checkSteps("Budget", async (width) => {
-    const selects = await page
-      .locator(".budget-row select")
-      .evaluateAll((items) => items.map((item) => Math.round(item.getBoundingClientRect().top)));
-    expect(new Set(selects).size, `budget row wraps at ${width}px`).toBe(1);
-  });
+  problems.push(...(await sweepWidths(page, "Budget")));
   await page.getByRole("button", { name: "Next: contact" }).click();
-  await checkSteps("Contact");
-  await page.locator("#contact-name").fill("Jane Booker");
-  await page.locator('input[name="email"]').fill("jane@example.com");
   await page.getByRole("button", { name: "Review enquiry" }).click();
-  await checkSteps("Review");
+  problems.push(...(await sweepWidths(page, "Contact with errors")));
+  await page.locator("#contact-name").fill("Test Promoter");
+  await page.locator('input[name="email"]').fill("promoter@example.org");
+  await page.getByRole("button", { name: "Review enquiry" }).click();
+  problems.push(...(await sweepWidths(page, "Review")));
+
+  expect(problems, `Width sweep found problems:\n${summarise(problems).join("\n")}`).toEqual([]);
 });

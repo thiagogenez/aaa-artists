@@ -810,6 +810,17 @@ function ContactStep({
   );
 }
 
+// D3: an empty date means not confirmed yet; a set one reads "01 Dec 2026".
+function formatEventDate(value: string) {
+  if (!value) return "TBC";
+  const date = new Date(`${value}T00:00:00`);
+  return Number.isNaN(date.valueOf())
+    ? value
+    : new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric" }).format(
+        date
+      );
+}
+
 function ReviewStep({
   headingRef,
   state,
@@ -941,7 +952,7 @@ function ReviewStep({
             <p>
               <span className="summary-label">Date</span>
               <br />
-              {event.date || "TBC"}
+              {formatEventDate(event.date)}
             </p>
             <p>
               <span className="summary-label">Event hours</span>

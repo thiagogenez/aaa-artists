@@ -504,6 +504,8 @@ function SetDetailsPanel({
         className="select"
         id={`${id}-${key}`}
         data-set-field={key}
+        data-set-time={key === "length" ? "length" : undefined}
+        aria-label={key === "length" ? "Set length" : undefined}
         value={set[key]}
         onChange={(e) => onChange({ [key]: e.target.value })}
       >
@@ -527,6 +529,7 @@ function SetDetailsPanel({
             className="input"
             type="time"
             id={`${id}-start`}
+            data-set-time="start"
             aria-label="Estimated start"
             value={set.start}
             onChange={(e) => onChange({ start: e.target.value })}
