@@ -171,20 +171,24 @@ try {
   });
   const page = await context.newPage();
   await page.goto(`${origin}/contact`);
+  await page.locator("form.work-area").waitFor();
   assert.equal(
     await page.locator('form[data-turnstile="disabled"]').count(),
     1,
     "The enquiry test requires a build:test export with external Turnstile disabled."
   );
+  const artist = page.locator(".artist-roster .roster-row").first();
+  const selectedArtist = (await artist.locator("strong").innerText()).trim();
+  await artist.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Continue to event" }).click();
+  await page.getByLabel("Date", { exact: true }).fill("2026-12-01");
+  await page.getByRole("button", { name: "Next: budget" }).click();
+  await page.getByRole("button", { name: "Next: contact" }).click();
   await page.locator('input[name="name"]').fill(TEST_NAME);
   await page.locator('input[name="email"]').fill(TEST_EMAIL);
-  await page.locator('input[name="date"]').fill("2026-12-01");
-  const artist = page.locator('select[name="booking-0-artist"]');
-  await artist.selectOption({ index: 1 });
-  const selectedArtist = await artist.inputValue();
-  await page.locator('button[aria-controls="section-message"]').click();
-  await page.locator('textarea[name="message"]').fill(TEST_MESSAGE);
-  await page.getByRole("button", { name: "Send Enquiry", exact: true }).click();
+  await page.getByLabel("Anything else?").fill(TEST_MESSAGE);
+  await page.getByRole("button", { name: "Review enquiry" }).click();
+  await page.getByRole("button", { name: "Send enquiry", exact: true }).click();
   await page.getByRole("heading", { name: "Enquiry sent" }).waitFor({ timeout: 15_000 });
 
   const capturePath = await waitForCapture(captureDirectory);

@@ -38,6 +38,9 @@ function MoonIcon() {
   );
 }
 
+export const isBookingPage = (pathname: string) =>
+  pathname === "/contact" || pathname.startsWith("/contact/");
+
 export default function Navbar() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
@@ -59,6 +62,40 @@ export default function Navbar() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
+
+  // The booking enquiry keeps the visitor on the form: logo, title and theme only (#107).
+  if (isBookingPage(pathname))
+    return (
+      // `concierge` brings the booking form's colour tokens; sticky, as in the prototype, so the
+      // page starts right under it (concierge.css drops the fixed-header offset on this page).
+      <header
+        className="concierge sticky top-0 z-50 border-b backdrop-blur-md"
+        style={{ borderColor: "var(--border)", backgroundColor: "var(--header-bg)" }}
+      >
+        {/* 721: Tailwind max-* is exclusive; the prototype header compacts at 720 px and below. */}
+        <div className="site-shell flex items-center px-6 py-4 max-[721px]:px-4 max-[721px]:py-3">
+          <Link href="/" className="flex shrink-0 items-center" aria-label="AAA Artists home">
+            <Image
+              src="/logo.png"
+              alt=""
+              width={80}
+              height={70}
+              className="h-10 w-auto"
+              style={{ filter: "var(--logo-filter)" }}
+            />
+          </Link>
+          <span
+            className="mr-auto ml-4 border-l pl-4 text-base"
+            style={{ borderColor: "var(--border)", color: "var(--text-muted)" }}
+          >
+            Booking enquiry
+          </span>
+          <button type="button" onClick={toggle} aria-label={themeLabel} className="icon-button">
+            {theme === "dark" ? <SunIcon /> : <MoonIcon />}
+          </button>
+        </div>
+      </header>
+    );
 
   return (
     <header

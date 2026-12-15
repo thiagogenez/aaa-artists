@@ -14,7 +14,10 @@ export const metadata = createPageMetadata({
 });
 
 export default function ContactPage() {
-  // Only names/slugs reach the client — the dropdown and back link need nothing more.
-  const artistOptions = artists.map((a) => ({ name: a.name, slug: a.slug }));
-  return <ContactView artistOptions={artistOptions} />;
+  // Only what the roster rows and back link show reaches the client.
+  // Alphabetical, as in the approved prototype, so a promoter finds a name quickly.
+  const roster = artists
+    .map(({ name, slug, genre, image }) => ({ name, slug, genre, image }))
+    .sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
+  return <ContactView roster={roster} />;
 }

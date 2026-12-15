@@ -357,15 +357,6 @@ test("rejects invalid fields, header injection and honeypot submissions before d
     request(validPayload({ eventType: "Injected option" })),
     env()
   );
-  const conflictingWhatsApp = await worker.fetch(
-    request(
-      validPayload({
-        whatsappNumber: "+447400123456",
-        whatsappUsername: "@janebooker",
-      })
-    ),
-    env()
-  );
   const discussionWithArtist = await worker.fetch(
     request(validPayload({ contactToDiscuss: true })),
     env()
@@ -386,13 +377,140 @@ test("rejects invalid fields, header injection and honeypot submissions before d
       emailCrlf.status,
       artistCrlf.status,
       invalidOption.status,
-      conflictingWhatsApp.status,
       discussionWithArtist.status,
       missingArtistWithoutDiscussion.status,
       invalidDiscussionValue.status,
     ],
-    [400, 400, 400, 400, 400, 400, 400, 400, 400, 400]
+    [400, 400, 400, 400, 400, 400, 400, 400, 400]
   );
+  assert.equal(calls, 0);
+});
+
+function conciergeBooking(overrides = {}) {
+  return { artist: "SAGO", startTime: "", durationMinutes: "", ...overrides };
+}
+
+async function deliver(payload, context) {
+  const originalFetch = globalThis.fetch;
+  const sent = [];
+  globalThis.fetch = async (_url, init) => {
+    sent.push(JSON.parse(init.body));
+    return new Response("{}", { status: 201 });
+  };
+  context.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const response = await worker.fetch(request(payload), env());
+  return { status: response.status, email: sent[0] };
+}
+
+test("accepts Booking Concierge sets with optional start, length and sound", async (context) => {
+  const { status, email } = await deliver(
+    validPayload({
+      eventDate: "TBC",
+      eventStart: "22:00",
+      eventEnd: "04:00",
+      bookings: [
+        conciergeBooking({
+          startTime: "23:30",
+          durationMinutes: "90",
+          role: "Headline",
+          style: "Peak-time",
+          tempoBand: "uplifting",
+        }),
+        conciergeBooking({ artist: "C-Systems", durationMinutes: "120" }),
+        conciergeBooking({ artist: "FROGR", startTime: "21:00" }),
+        conciergeBooking({ artist: "Krevix", tempoBand: "custom", bpmMin: "140", bpmMax: "150" }),
+      ],
+    }),
+    context
+  );
+  assert.equal(status, 200);
+  assert.match(
+    email.textContent,
+    /SAGO — 23:30–01:00 \(1 hour 30 minutes\) · Headline · Peak-time · Uplifting · 134–140 BPM/
+  );
+  assert.match(email.textContent, /C-Systems — 2 hours set · time TBC/);
+  assert.match(email.textContent, /FROGR — from 21:00/);
+  assert.match(email.textContent, /Krevix — time TBC · 140–150 BPM/);
+  assert.match(email.textContent, /Event hours: 22:00–04:00/);
+});
+
+test("accepts recommendations and B2B groups, including recommendations in a B2B", async (context) => {
+  const { status, email } = await deliver(
+    validPayload({
+      bookings: [
+        conciergeBooking({
+          artist: "C-Systems",
+          b2b: 1,
+          startTime: "22:00",
+          durationMinutes: "120",
+        }),
+        conciergeBooking({
+          artist: "",
+          recommendation: true,
+          note: "Melodic opener",
+          b2b: 1,
+          startTime: "22:00",
+          durationMinutes: "120",
+        }),
+        conciergeBooking({ artist: "", recommendation: true, note: "" }),
+      ],
+    }),
+    context
+  );
+  assert.equal(status, 200);
+  assert.match(
+    email.textContent,
+    /1\. C-Systems b2b an artist suggested by AAA \(“Melodic opener”\) — 22:00–00:00/
+  );
+  assert.match(email.textContent, /2\. An artist suggested by AAA — time TBC/);
+  assert.match(email.subject, /: C-Systems, 2 suggested by AAA$/);
+});
+
+test("accepts the same-as-phone WhatsApp number together with a username", async (context) => {
+  const { status, email } = await deliver(
+    validPayload({
+      phone: "+447400123456",
+      whatsappNumber: "+447400123456",
+      whatsappUsername: "@janebooker",
+    }),
+    context
+  );
+  assert.equal(status, 200);
+  assert.match(email.textContent, /WhatsApp username: @janebooker/);
+});
+
+test("rejects malformed Booking Concierge sets before delivery", async (context) => {
+  let calls = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return new Response("{}", { status: 201 });
+  };
+  context.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const invalid = [
+    [conciergeBooking({ durationMinutes: "50" })],
+    [conciergeBooking({ finishTime: "23:00" })],
+    [conciergeBooking({ role: "DJ" })],
+    [conciergeBooking({ tempoBand: "slow" })],
+    [conciergeBooking({ tempoBand: "warm", bpmMin: "120" })],
+    [conciergeBooking({ tempoBand: "custom", bpmMin: "150", bpmMax: "140" })],
+    [conciergeBooking({ tempoBand: "custom", bpmMin: "123" })],
+    [conciergeBooking({ b2b: 1 })],
+    [conciergeBooking({ b2b: 0 }), conciergeBooking({ artist: "FROGR", b2b: 0 })],
+    [conciergeBooking({ artist: "", recommendation: false })],
+    [conciergeBooking({ recommendation: true })],
+    [conciergeBooking({ note: "Only recommendations carry a note" })],
+    [conciergeBooking({ recommendation: "true", artist: "" })],
+  ];
+  const statuses = [];
+  for (const bookings of invalid)
+    statuses.push((await worker.fetch(request(validPayload({ bookings })), env())).status);
+  statuses.push((await worker.fetch(request(validPayload({ eventStart: "25:00" })), env())).status);
+  assert.deepEqual(statuses, Array(invalid.length + 1).fill(400));
   assert.equal(calls, 0);
 });
 
