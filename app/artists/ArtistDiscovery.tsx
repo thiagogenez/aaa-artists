@@ -1336,7 +1336,9 @@ export default function ArtistDiscovery({ artists }: { artists: DiscoveryArtist[
             <p className={styles.gridResultSummary} data-testid="grid-summary" aria-live="polite">
               <strong>{gridArtists.length}</strong>{" "}
               {gridArtists.length === 1 ? "artist" : "artists"} · <strong>{gridStyleCount}</strong>{" "}
-              {gridStyleCount === 1 ? "style" : "styles"}
+              {gridStyleCount === 1 ? "style" : "styles"} ·{" "}
+              {/* #219: say the order, so no artist's position reads as an editorial choice. */}
+              {gridFilterCount > 0 ? "best match first, then A–Z" : "A–Z"}
             </p>
             {showClearFilters && (
               <button type="button" className={styles.clearFiltersButton} onClick={resetFilters}>

@@ -212,7 +212,7 @@ test("filters the grid to artists compatible with the selected genre and style",
   const genreChoices = page.getByRole("group", { name: "Genre" });
   const styleChoices = page.getByRole("group", { name: "Style" });
   const gridSummary = page.getByTestId("grid-summary");
-  await expect(gridSummary).toHaveText("10 artists · 8 styles");
+  await expect(gridSummary).toHaveText("10 artists · 8 styles · A–Z");
   await expect(gridSummary).not.toContainText("BPM");
   await genreChoices.getByRole("button", { name: "Trance", exact: true }).click();
   await expect(styleChoices.getByRole("status")).toHaveText("Showing all Trance styles");
@@ -304,7 +304,7 @@ test("filters the grid to artists compatible with the selected genre and style",
   });
 
   await expect(page.getByText("1 artist", { exact: true })).toHaveCount(0);
-  await expect(gridSummary).toHaveText("1 artist · 3 styles");
+  await expect(gridSummary).toHaveText("1 artist · 3 styles · best match first, then A–Z");
   await expect(
     page.locator("#artist-filters").getByRole("button", { name: "Clear all filters" })
   ).toBeVisible();
@@ -362,7 +362,7 @@ test("filters the grid to artists compatible with the selected genre and style",
     "true"
   );
   await expect(grid.getByRole("article")).toHaveCount(10);
-  await expect(gridSummary).toHaveText("10 artists · 8 styles");
+  await expect(gridSummary).toHaveText("10 artists · 8 styles · A–Z");
   await expect(
     page.locator("#artist-filters").getByRole("button", { name: "Clear all filters" })
   ).toHaveCount(0);
