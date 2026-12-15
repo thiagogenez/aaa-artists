@@ -103,7 +103,8 @@ test.describe("booking concierge: artists", () => {
     const [first] = await rosterNames(page);
     await openContact(page, `/contact?artist=${encodeURIComponent(first)}`);
     await expect(artistBox(page, first)).toBeChecked();
-    await expect(page.getByRole("button", { name: "Budget, step 3 of 5" })).toBeDisabled();
+    // On a phone the first visit shows only "Artists · 1 of 5", so look past visibility.
+    await expect(page.locator('button[aria-label="Budget, step 3 of 5"]')).toBeDisabled();
 
     await toEvent(page);
     expect(new URL(page.url()).hash).toBe("#event");
@@ -313,11 +314,11 @@ test.describe("booking concierge: event", () => {
     await expect(page.locator(".b2b-check")).toHaveCount(0);
 
     await makeB2b(page, [a, b]);
-    expect(await planRows(page)).toEqual([`${a} b2b ${b}`]);
+    await expect.poll(() => planRows(page)).toEqual([`${a} b2b ${b}`]);
     await page.getByRole("button", { name: `Split ${a} b2b ${b} into separate sets` }).click();
-    expect(await planRows(page)).toEqual([a, b]);
+    await expect.poll(() => planRows(page)).toEqual([a, b]);
     await page.getByRole("button", { name: "Undo", exact: true }).click();
-    expect(await planRows(page)).toEqual([`${a} b2b ${b}`]);
+    await expect.poll(() => planRows(page)).toEqual([`${a} b2b ${b}`]);
     await page.getByRole("button", { name: `Split ${a} b2b ${b} into separate sets` }).click();
 
     // Back-to-back sets are fine; overlapping ones are flagged with a B2B shortcut.
@@ -332,7 +333,7 @@ test.describe("booking concierge: event", () => {
     await details.getByLabel("Estimated start").fill("22:30");
     await expect(warnings.first()).toContainText(`${a} and ${b} overlap by 30 minutes.`);
     await page.getByRole("button", { name: "Make it a B2B" }).click();
-    expect(await planRows(page)).toEqual([`${a} b2b ${b}`]);
+    await expect.poll(() => planRows(page)).toEqual([`${a} b2b ${b}`]);
     await expect(warnings).toHaveCount(0);
   });
 
@@ -412,18 +413,15 @@ test.describe("booking concierge: event", () => {
     await page.getByRole("checkbox", { name: "Select SAGO for the B2B" }).check();
     await page.getByRole("button", { name: "Make B2B", exact: true }).click();
     const four = `${trio} b2b SAGO`;
-    expect(await planRows(page)).toEqual([four, "Artist recommendation"]);
+    await expect.poll(() => planRows(page)).toEqual([four, "Artist recommendation"]);
 
     await page.getByRole("button", { name: `Split ${four} into separate sets` }).click();
-    expect((await planRows(page)).slice(0, 4)).toEqual([
-      "C-Systems",
-      "Thiago Genez",
-      "Mr B",
-      "SAGO",
-    ]);
+    await expect
+      .poll(async () => (await planRows(page)).slice(0, 4))
+      .toEqual(["C-Systems", "Thiago Genez", "Mr B", "SAGO"]);
     await expect(planRow(page, "SAGO")).toContainText("–00:30");
     await page.getByRole("button", { name: "Undo", exact: true }).click();
-    expect(await planRows(page)).toEqual([four, "Artist recommendation"]);
+    await expect.poll(() => planRows(page)).toEqual([four, "Artist recommendation"]);
   });
 
   test("pairs two recommendations and leaves nobody to join on a single act", async ({ page }) => {
@@ -432,7 +430,7 @@ test.describe("booking concierge: event", () => {
     await page.getByRole("button", { name: "One more recommendation" }).click();
     await toEvent(page);
     await makeB2b(page, ["Recommendation 1", "Recommendation 2"]);
-    expect(await planRows(page)).toEqual(["Recommendation 1 b2b Recommendation 2"]);
+    await expect.poll(() => planRows(page)).toEqual(["Recommendation 1 b2b Recommendation 2"]);
     await expect(page.getByRole("button", { name: /^Make a B2B with/ })).toHaveCount(0);
   });
 
@@ -699,9 +697,10 @@ test.describe("booking concierge: contact and review", () => {
     await expect(lineup.filter({ hasText: "Krevix" })).toContainText(
       "23:30–01:00 (+1 day) · Support · Driving · 128–134"
     );
-    await expect(lineup.filter({ hasText: "Artist recommendation" })).toContainText(
-      "from 21:15 · 140–150 BPM · “Melodic trance for the opening set”"
-    );
+    const helpLine = lineup.filter({ hasText: "Artist recommendation" });
+    await expect(helpLine).toContainText("Melodic trance for the opening set");
+    await expect(helpLine).toContainText("Est. from 21:15 · 140–150 BPM");
+    await expect(lineup.filter({ hasText: "C-Systems" })).toContainText("Est. from 22:00");
     const review = page.locator(".review-stack");
     const text = await review.innerText();
     expect(text).toMatch(/01 Dec 2026/);

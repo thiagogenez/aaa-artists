@@ -3,6 +3,7 @@
 // Booking Concierge (#107): five steps, one enquiry. Mirrors the approved prototype in
 // .impeccable/prototypes/booking-concierge; the stage plan lives in EventStep.
 import Image from "next/image";
+import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Iso2 } from "intl-tel-input";
 import { BUDGET_RANGES, CURRENCY_CODES, HEAR_ABOUT_OPTIONS } from "@/config/booking";
@@ -15,8 +16,8 @@ import {
   type Concierge,
   type ContactInfo,
   MAX_REQUESTS,
-  acts,
   actName,
+  actOf,
   addSlot,
   advisories,
   contactProblems,
@@ -24,7 +25,8 @@ import {
   enquiryPayload,
   recommendations,
   slotName,
-  summaryParts,
+  tempoSummary,
+  timeSummary,
 } from "./model";
 import "./concierge.css";
 
@@ -274,17 +276,19 @@ function ConciergeSteps({
   if (submitted)
     return (
       <div className="concierge">
-        <section className="success-state" role="status">
-          <div>
-            <h1 ref={headingRef} tabIndex={-1}>
-              Enquiry sent
-            </h1>
-            <p>
-              Thanks, {state.contact.name.trim()}. We’ve emailed you a copy and aim to reply within
-              48 hours.
-            </p>
-          </div>
-        </section>
+        <div className="page-shell">
+          <section className="success-state" role="status">
+            <div>
+              <h1 ref={headingRef} tabIndex={-1}>
+                Enquiry sent
+              </h1>
+              <p>
+                Thanks, {state.contact.name.trim()}. We’ve emailed you a copy and aim to reply
+                within 48 hours.
+              </p>
+            </div>
+          </section>
+        </div>
       </div>
     );
 
@@ -292,218 +296,235 @@ function ConciergeSteps({
 
   return (
     <div className="concierge">
-      <nav className="step-navigation" aria-label="Booking steps">
-        <ol>
-          {STEPS.map((item, index) => (
-            <li key={item.id}>
-              <button
-                type="button"
-                className="step-button"
-                aria-label={`${item.label}, step ${index + 1} of ${STEPS.length}`}
-                aria-current={index === step ? "step" : undefined}
-                disabled={index > furthest}
-                onClick={() => goTo(index)}
-              >
-                <span className="step-number">{String(index + 1).padStart(2, "0")}</span>
-                {item.label}
-              </button>
-            </li>
-          ))}
-        </ol>
-      </nav>
+      <div className="page-shell">
+        <nav className="step-navigation" aria-label="Booking steps">
+          <ol className={step === 0 && furthest === 0 ? "first-visit" : undefined}>
+            {STEPS.map((item, index) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  className="step-button"
+                  aria-label={`${item.label}, step ${index + 1} of ${STEPS.length}`}
+                  aria-current={index === step ? "step" : undefined}
+                  disabled={index > furthest}
+                  onClick={() => goTo(index)}
+                >
+                  <span className="step-number">{String(index + 1).padStart(2, "0")}</span>
+                  {item.label}
+                </button>
+              </li>
+            ))}
+          </ol>
+          <span className="compact-step-count" aria-hidden="true">
+            {step + 1} of {STEPS.length}
+          </span>
+        </nav>
 
-      <form
-        className="work-area"
-        onSubmit={submit}
-        noValidate
-        // Build-time marker: tests wait for a Turnstile token only when a widget really renders.
-        data-turnstile={
-          TURNSTILE_SITE_KEY && TURNSTILE_SITE_KEY !== "test-site-key" ? "widget" : "disabled"
-        }
-      >
-        {step === 0 && (
-          <div className="quote-step">
-            <div className="booking-intro">
-              <header className="step-header">
-                <h1 ref={headingRef} tabIndex={-1}>
-                  Which artists would you like to book?
-                </h1>
-                <p>Select one or more for your quote.</p>
-              </header>
-            </div>
-            <ul className="artist-roster" aria-label="Artists">
-              {roster.map((artist, index) => {
-                const chosen = state.slots.some((slot) => slot.artist === artist.name);
-                return (
-                  <li key={artist.slug} className={`roster-row${chosen ? " selected" : ""}`}>
-                    <label className="roster-choice" htmlFor={`artist-${index}`}>
-                      <Image
-                        className="artist-portrait"
-                        src={artist.image}
-                        alt=""
-                        width={56}
-                        height={56}
-                      />
-                      <span className="artist-copy">
-                        <strong id={`artist-name-${index}`}>{artist.name}</strong>
-                        <span id={`genre-${index}`}>{artist.genre}</span>
-                      </span>
-                      <input
-                        type="checkbox"
-                        id={`artist-${index}`}
-                        aria-labelledby={`artist-name-${index}`}
-                        aria-describedby={`genre-${index}`}
-                        checked={chosen}
-                        disabled={!chosen && count >= MAX_REQUESTS}
-                        onChange={(event) => toggleArtist(artist.name, event.target.checked)}
-                      />
-                    </label>
-                  </li>
-                );
-              })}
-              <RecommendationRow
-                count={recommendations(state).length}
-                full={count >= MAX_REQUESTS}
-                onCount={setRecommendationCount}
-              />
-            </ul>
-            {(count > 0 || lastRemoval) && (
-              <footer className="quote-continue">
-                <div className="selection-status">
-                  {lastRemoval ? (
-                    <>
-                      <span>{lastRemoval.name} removed</span>
-                      <button
-                        className="undo-button"
-                        type="button"
-                        onClick={() => {
-                          setState(lastRemoval.previous);
-                          setLastRemoval(null);
-                        }}
-                      >
-                        Undo
-                      </button>
-                    </>
-                  ) : (
-                    <span>
-                      <strong>{count}</strong> selected
-                    </span>
-                  )}
-                </div>
-                {count > 0 && (
-                  <button className="button button-primary" type="button" onClick={() => goTo(1)}>
-                    Continue to event <ArrowIcon />
-                  </button>
-                )}
-              </footer>
-            )}
-          </div>
-        )}
-
-        {step === 1 && (
-          <EventStep
-            state={state}
-            setState={setState}
-            headingRef={headingRef}
-            roster={roster}
-            onBack={() => goTo(0)}
-            onNext={() => goTo(2)}
-          />
-        )}
-
-        {step === 2 && (
-          <>
-            <StepHeader
-              headingRef={headingRef}
-              title="Set the total budget"
-              copy="One range for all the artists in this enquiry."
-            />
-            <section className="panel">
-              <div className="form-grid">
-                <div className="field full">
-                  <span className="field-label" id="budget-label">
-                    Total budget for all artists
-                  </span>
-                  {/* biome-ignore lint/a11y/useSemanticElements: a labelled group of two lists */}
-                  <span className="budget-row" role="group" aria-labelledby="budget-label">
-                    <select
-                      className="select"
-                      aria-label="Currency"
-                      value={state.budget.currency}
-                      onChange={(event) =>
-                        setState((current) => ({
-                          ...current,
-                          budget: { ...current.budget, currency: event.target.value },
-                        }))
-                      }
-                    >
-                      {CURRENCY_CODES.map((code) => (
-                        <option key={code}>{code}</option>
-                      ))}
-                    </select>
-                    <select
-                      className="select"
-                      aria-label="Budget range"
-                      value={state.budget.range}
-                      onChange={(event) =>
-                        setState((current) => ({
-                          ...current,
-                          budget: { ...current.budget, range: event.target.value },
-                        }))
-                      }
-                    >
-                      <option value="">Select a range…</option>
-                      {BUDGET_RANGES.map((range) => (
-                        <option key={range} value={range}>
-                          {RANGE_LABEL(range)}
-                        </option>
-                      ))}
-                    </select>
-                  </span>
-                </div>
-                <p className="helper-copy field full">
-                  The booking team confirms final fees and availability.
-                </p>
+        <form
+          className="work-area"
+          onSubmit={submit}
+          noValidate
+          // Build-time marker: tests wait for a Turnstile token only when a widget really renders.
+          data-turnstile={
+            TURNSTILE_SITE_KEY && TURNSTILE_SITE_KEY !== "test-site-key" ? "widget" : "disabled"
+          }
+        >
+          {step === 0 && (
+            <div className="quote-step">
+              <div className="booking-intro">
+                <header className="step-header">
+                  <h1 ref={headingRef} tabIndex={-1}>
+                    Which artists would you like to book?
+                  </h1>
+                  <p>Select one or more for your quote.</p>
+                </header>
               </div>
-            </section>
-            <ActionDock onBack={() => goTo(1)} onNext={() => goTo(3)} nextLabel="Next: contact" />
-          </>
-        )}
+              <ul className="artist-roster" aria-label="Artists">
+                {roster.map((artist, index) => {
+                  const chosen = state.slots.some((slot) => slot.artist === artist.name);
+                  return (
+                    <li key={artist.slug} className={`roster-row${chosen ? " selected" : ""}`}>
+                      <label className="roster-choice" htmlFor={`artist-${index}`}>
+                        <Image
+                          className="artist-portrait"
+                          src={artist.image}
+                          alt=""
+                          width={56}
+                          height={56}
+                        />
+                        <span className="artist-copy">
+                          <strong id={`artist-name-${index}`}>{artist.name}</strong>
+                          <span id={`genre-${index}`}>{artist.genre}</span>
+                        </span>
+                        <input
+                          type="checkbox"
+                          id={`artist-${index}`}
+                          aria-labelledby={`artist-name-${index}`}
+                          aria-describedby={`genre-${index}`}
+                          checked={chosen}
+                          disabled={!chosen && count >= MAX_REQUESTS}
+                          onChange={(event) => toggleArtist(artist.name, event.target.checked)}
+                        />
+                      </label>
+                    </li>
+                  );
+                })}
+                <RecommendationRow
+                  count={recommendations(state).length}
+                  full={count >= MAX_REQUESTS}
+                  onCount={setRecommendationCount}
+                />
+              </ul>
+              {(count > 0 || lastRemoval) && (
+                <footer className="quote-continue">
+                  <div className="selection-status">
+                    {lastRemoval ? (
+                      <>
+                        <span>{lastRemoval.name} removed</span>
+                        <button
+                          className="undo-button"
+                          type="button"
+                          onClick={() => {
+                            setState(lastRemoval.previous);
+                            setLastRemoval(null);
+                          }}
+                        >
+                          Undo
+                        </button>
+                      </>
+                    ) : (
+                      <span>
+                        <strong>{count}</strong> selected
+                      </span>
+                    )}
+                  </div>
+                  {count > 0 && (
+                    <button className="button button-primary" type="button" onClick={() => goTo(1)}>
+                      Continue to event <ArrowIcon />
+                    </button>
+                  )}
+                </footer>
+              )}
+            </div>
+          )}
 
-        {step === 3 && (
-          <ContactStep
-            headingRef={headingRef}
-            contact={state.contact}
-            checked={contactChecked}
-            phoneCountry={phoneCountry}
-            onPhoneCountry={setPhoneCountry}
-            onChange={updateContact}
-            onBack={() => goTo(2)}
-            onNext={() => {
-              setContactChecked(true);
-              goTo(4);
-            }}
-          />
-        )}
+          {step === 1 && (
+            <EventStep
+              state={state}
+              setState={setState}
+              headingRef={headingRef}
+              roster={roster}
+              onBack={() => goTo(0)}
+              onNext={() => goTo(2)}
+            />
+          )}
 
-        {step === 4 && (
-          <ReviewStep
-            headingRef={headingRef}
-            state={state}
-            goTo={goTo}
-            sending={sending}
-            sendError={sendError}
-          />
-        )}
+          {step === 2 && (
+            <>
+              <StepHeader
+                headingRef={headingRef}
+                title="Set the total budget"
+                copy="One range for all the artists in this enquiry."
+              />
+              <section className="panel">
+                <div className="form-grid">
+                  <div className="field full">
+                    <span className="field-label" id="budget-label">
+                      Total budget for all artists
+                    </span>
+                    {/* biome-ignore lint/a11y/useSemanticElements: a labelled group of two lists */}
+                    <span className="budget-row" role="group" aria-labelledby="budget-label">
+                      <select
+                        className="select"
+                        aria-label="Currency"
+                        value={state.budget.currency}
+                        onChange={(event) =>
+                          setState((current) => ({
+                            ...current,
+                            budget: { ...current.budget, currency: event.target.value },
+                          }))
+                        }
+                      >
+                        {CURRENCY_CODES.map((code) => (
+                          <option key={code}>{code}</option>
+                        ))}
+                      </select>
+                      <select
+                        className="select"
+                        aria-label="Budget range"
+                        value={state.budget.range}
+                        onChange={(event) =>
+                          setState((current) => ({
+                            ...current,
+                            budget: { ...current.budget, range: event.target.value },
+                          }))
+                        }
+                      >
+                        <option value="">Select a range…</option>
+                        {BUDGET_RANGES.map((range) => (
+                          <option key={range} value={range}>
+                            {RANGE_LABEL(range)}
+                          </option>
+                        ))}
+                      </select>
+                    </span>
+                  </div>
+                  <p className="helper-copy field full">
+                    The booking team confirms final fees and availability.
+                  </p>
+                </div>
+              </section>
+              <ActionDock onBack={() => goTo(1)} onNext={() => goTo(3)} nextLabel="Next: contact" />
+            </>
+          )}
 
-        <div className="honeypot" aria-hidden="true">
-          <label>
-            Website
-            <input type="text" name="website" tabIndex={-1} autoComplete="off" />
-          </label>
-        </div>
-      </form>
+          {step === 3 && (
+            <ContactStep
+              headingRef={headingRef}
+              contact={state.contact}
+              checked={contactChecked}
+              phoneCountry={phoneCountry}
+              onPhoneCountry={setPhoneCountry}
+              onChange={updateContact}
+              onBack={() => goTo(2)}
+              onNext={() => {
+                setContactChecked(true);
+                goTo(4);
+              }}
+            />
+          )}
+
+          {step === 4 && (
+            <ReviewStep
+              headingRef={headingRef}
+              state={state}
+              goTo={goTo}
+              sending={sending}
+              sendError={sendError}
+            />
+          )}
+
+          <div className="honeypot" aria-hidden="true">
+            <label>
+              Website
+              <input type="text" name="website" tabIndex={-1} autoComplete="off" />
+            </label>
+          </div>
+        </form>
+        <PrivacyNote />
+      </div>
     </div>
+  );
+}
+
+// The notice at the point of collection, carried over from the previous form.
+function PrivacyNote() {
+  return (
+    <p className="prototype-note">
+      AAA Artists uses your details to respond to and manage this booking enquiry. We will email you
+      a copy so you can reply in the same booking thread. Delivery is handled by Brevo. Read our{" "}
+      <Link href="/privacy">privacy notice</Link>. We aim to respond within 48 hours.
+    </p>
   );
 }
 
@@ -907,17 +928,37 @@ function ReviewStep({
           </header>
           <div className="review-content">
             <ol className="review-lineup">
-              {acts(state.slots).map((act, index) => (
-                <li key={act[0].id}>
-                  <span>{String(index + 1).padStart(2, "0")}</span>
-                  <strong>{actName(state, act)}</strong>
-                  <div>
-                    {summaryParts(act).length > 0 && (
-                      <span className="review-set">{summaryParts(act).join(" · ")}</span>
-                    )}
-                  </div>
-                </li>
-              ))}
+              {state.slots.map((slot, index) => {
+                // One line per artist, as in the prototype: B2B partners, then time and sound.
+                const act = actOf(state, slot.id);
+                const time = timeSummary(slot.set);
+                const details = [
+                  act.length > 1
+                    ? `B2B with ${actName(
+                        state,
+                        act.filter((member) => member.id !== slot.id)
+                      )}`
+                    : "",
+                  time ? `Est. ${time}` : "",
+                  slot.set.role,
+                  slot.set.style,
+                  tempoSummary(slot.set),
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
+                return (
+                  <li key={slot.id}>
+                    <span>{String(index + 1).padStart(2, "0")}</span>
+                    <strong>{slotName(state, slot)}</strong>
+                    <div>
+                      {slot.kind === "recommendation" && slot.note.trim() && (
+                        <span className="review-set">{slot.note.trim()}</span>
+                      )}
+                      {details && <span className="review-set">{details}</span>}
+                    </div>
+                  </li>
+                );
+              })}
             </ol>
             {notices.length > 0 && (
               <div className="timing-notice">

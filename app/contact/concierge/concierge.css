@@ -63,6 +63,11 @@ html.light .concierge {
   --selection: rgba(10, 10, 10, 0.18);
 }
 
+/* The booking header is sticky and in the flow, so the fixed-header offset is not needed. */
+#main:has(.concierge) {
+  padding-top: 0;
+}
+
 .concierge {
   button,
   input,
@@ -140,6 +145,23 @@ html.light .concierge {
     width: min(100%, 1072px);
     margin: 0 auto;
     padding: 40px 24px 32px;
+  }
+
+  .compact-step-count {
+    display: none;
+  }
+
+  .prototype-note {
+    margin: 40px 0 0;
+    color: var(--text-quiet);
+    font-size: var(--type-label);
+    line-height: 1.5;
+  }
+
+  .prototype-note a {
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: 4px;
   }
 
   .step-navigation {
