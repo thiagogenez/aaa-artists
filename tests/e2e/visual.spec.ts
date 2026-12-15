@@ -25,11 +25,12 @@ import { seedMediaConsent } from "./helpers";
  * Third-party frames are never loaded (consent stays denied), and every animation
  * is disabled, so the images are deterministic rather than a race.
  */
-const ROUTES = [
+const ROUTES: { name: string; path: string; ready?: string }[] = [
   { name: "home", path: "/" },
   { name: "artists", path: "/artists" },
   { name: "artist-detail", path: "/artist/xijaro-pitch" },
-  { name: "contact", path: "/contact" },
+  // The booking form mounts after hydration because its draft lives in localStorage.
+  { name: "contact", path: "/contact", ready: "form.work-area" },
   { name: "about", path: "/about" },
   { name: "privacy", path: "/privacy" },
   { name: "not-found", path: "/this-route-does-not-exist" },
@@ -47,6 +48,7 @@ for (const theme of ["light", "dark"] as const) {
 
       await page.goto(route.path);
       await page.waitForLoadState("networkidle");
+      if (route.ready) await page.locator(route.ready).waitFor();
 
       // Freeze everything that moves. Without this the screenshot races the
       // scroll reveal, the image fade and the skeleton sweep.

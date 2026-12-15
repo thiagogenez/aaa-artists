@@ -166,7 +166,8 @@ function ConciergeSteps({
   // Steps follow the URL hash so the browser Back button moves between them.
   useEffect(() => {
     const open = () => {
-      const index = STEPS.findIndex((item) => `#${item.id}` === location.hash);
+      // The page opens without a hash, so going back to it means the first step.
+      const index = location.hash ? STEPS.findIndex((item) => `#${item.id}` === location.hash) : 0;
       if (index >= 0) setStep((current) => (index <= furthestRef.current ? index : current));
     };
     window.addEventListener("popstate", open);
@@ -311,7 +312,15 @@ function ConciergeSteps({
         </ol>
       </nav>
 
-      <form className="work-area" onSubmit={submit} noValidate>
+      <form
+        className="work-area"
+        onSubmit={submit}
+        noValidate
+        // Build-time marker: tests wait for a Turnstile token only when a widget really renders.
+        data-turnstile={
+          TURNSTILE_SITE_KEY && TURNSTILE_SITE_KEY !== "test-site-key" ? "widget" : "disabled"
+        }
+      >
         {step === 0 && (
           <div className="quote-step">
             <div className="booking-intro">

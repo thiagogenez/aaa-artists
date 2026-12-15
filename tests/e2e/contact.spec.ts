@@ -1,5 +1,8 @@
+// Booking Concierge (#107). Scenarios ported from the approved prototype's verify.mjs
+// (.impeccable/prototypes/booking-concierge); the multi-stage ones wait for #212.
 import { expect, test, type Locator, type Page } from "playwright/test";
-import { seedMediaConsent } from "./helpers";
+
+const DRAFT_KEY = "aaa-booking-draft-v2";
 
 const FICTIONAL_NATIONAL_NUMBERS = [
   { country: "Guernsey", digits: "074740" },
@@ -8,6 +11,63 @@ const FICTIONAL_NATIONAL_NUMBERS = [
   { country: "Germany", digits: "030012" },
   { country: "Australia", digits: "020123" },
 ] as const;
+
+async function openContact(page: Page, path = "/contact") {
+  const response = await page.goto(path, { waitUntil: "domcontentloaded" });
+  expect(response?.status(), `${path} did not return 200`).toBe(200);
+  // The form mounts after hydration because its draft lives in localStorage.
+  await expect(page.locator("form.work-area")).toBeVisible({ timeout: 15_000 });
+}
+
+const rosterNames = (page: Page) =>
+  page.locator(".roster-row:has(.artist-portrait) .artist-copy strong").allInnerTexts();
+
+const artistBox = (page: Page, name: string) =>
+  page.getByRole("list", { name: "Artists" }).getByRole("checkbox", { name, exact: true });
+
+const planRows = (page: Page) => page.locator(".stage-artists > li h4").allInnerTexts();
+
+const planRow = (page: Page, name: string) =>
+  page.locator(".stage-artists > li").filter({ has: page.getByRole("heading", { name }) });
+
+async function chooseArtists(page: Page, count: number) {
+  const names = (await rosterNames(page)).slice(0, count);
+  for (const name of names) await artistBox(page, name).check();
+  return names;
+}
+
+async function toEvent(page: Page) {
+  await page.getByRole("button", { name: "Continue to event" }).click();
+  await expect(page.getByRole("heading", { name: "Tell us about the event" })).toBeVisible();
+}
+
+async function toContact(page: Page) {
+  await page.getByRole("button", { name: "Next: budget" }).click();
+  await page.getByRole("button", { name: "Next: contact" }).click();
+  await expect(page.getByRole("heading", { name: "Who should we contact?" })).toBeVisible();
+}
+
+async function setDetails(page: Page, name: string) {
+  await page.getByRole("button", { name: `Set details for ${name}`, exact: true }).click();
+  return page.locator(".set-details");
+}
+
+async function makeB2b(page: Page, names: string[]) {
+  await page.getByRole("button", { name: `Make a B2B with ${names[0]}`, exact: true }).click();
+  for (const name of names.slice(1))
+    await page.getByRole("checkbox", { name: `Select ${name} for the B2B` }).check();
+  await page.getByRole("button", { name: "Make B2B", exact: true }).click();
+}
+
+/** Waits for the Turnstile token only when the build renders a widget. Hermetic CI builds use
+ *  the literal test-site-key, which renders none; the marker is fixed at build time. */
+async function waitForTurnstileToken(page: Page) {
+  if (await page.locator('form[data-turnstile="widget"]').count()) {
+    await expect(page.locator('input[name="cf-turnstile-response"]')).not.toHaveValue("", {
+      timeout: 15_000,
+    });
+  }
+}
 
 async function selectPhoneCountry(page: Page, field: Locator, country: string) {
   const selector = field.locator(".iti__selected-country");
@@ -29,73 +89,253 @@ async function expectEveryTypedDigitPreserved(input: Locator, digits: string) {
     await input.press(digit);
     await expect.poll(async () => (await input.inputValue()).replace(/\D/g, "")).toBe(typedDigits);
   }
-
   for (let index = 0; index < 2; index += 1) {
     typedDigits = typedDigits.slice(0, -1);
     await input.press("Backspace");
     await expect.poll(async () => (await input.inputValue()).replace(/\D/g, "")).toBe(typedDigits);
   }
-
-  for (const digit of digits.slice(-2)) {
-    typedDigits += digit;
-    await input.press(digit);
-    await expect.poll(async () => (await input.inputValue()).replace(/\D/g, "")).toBe(typedDigits);
-  }
 }
 
-/** Waits for the Turnstile token before submitting, but only when the build
- *  actually renders a widget. Hermetic CI builds use the literal test-site-key
- *  (no widget, no token needed); local builds with the always-pass key make a
- *  real network round-trip that must finish before Send is clicked. The mode
- *  marker is baked into the prerendered form, so this check cannot race. */
-async function waitForTurnstileToken(page: Page) {
-  if (await page.locator('form[data-turnstile="widget"]').count()) {
-    await expect(page.locator('input[name="cf-turnstile-response"]')).not.toHaveValue("", {
-      timeout: 15_000,
-    });
-  }
-}
+test.describe("booking concierge: artists", () => {
+  test("starts from an artist link and follows the browser history", async ({ page }) => {
+    await openContact(page);
+    const [first] = await rosterNames(page);
+    await openContact(page, `/contact?artist=${encodeURIComponent(first)}`);
+    await expect(artistBox(page, first)).toBeChecked();
+    await expect(page.getByRole("button", { name: "Budget, step 3 of 5" })).toBeDisabled();
 
-async function openDraftContact(page: Page, path = "/contact") {
-  const response = await page.goto(path, { waitUntil: "domcontentloaded" });
-  expect(response?.status(), `${path} did not return 200`).toBe(200);
-  const nameInput = page.locator('input[name="name"]');
-  await expect(nameInput).toBeVisible({ timeout: 15_000 });
-  return nameInput;
-}
-
-test.describe("booking form regression coverage", () => {
-  // The consent banner is a fixed bottom bar; answering it up front keeps it
-  // from overlapping the form controls these tests click.
-  test.beforeEach(async ({ page }) => {
-    await seedMediaConsent(page);
+    await toEvent(page);
+    expect(new URL(page.url()).hash).toBe("#event");
+    await page.goBack();
+    await expect(
+      page.getByRole("heading", { name: "Which artists would you like to book?" })
+    ).toBeVisible();
+    await expect(artistBox(page, first)).toBeChecked();
+    await page.goForward();
+    await expect(page.getByRole("heading", { name: "Tell us about the event" })).toBeVisible();
   });
 
-  test("keeps the mobile form inside the viewport and resets safely", async ({ page }) => {
-    await page.goto("/contact");
+  test("shows Continue only with a choice and undoes a removal", async ({ page }) => {
+    await openContact(page);
+    const continueButton = page.getByRole("button", { name: "Continue to event" });
+    await expect(continueButton).toHaveCount(0);
+    const [first] = await chooseArtists(page, 1);
+    await expect(continueButton).toBeVisible();
+    // Step 01 only chooses: no preference fields yet.
+    await expect(page.locator("form.work-area select, form.work-area textarea")).toHaveCount(0);
 
-    const clearButton = page.getByRole("button", { name: "Clear form", exact: true });
-    await expect(clearButton).toHaveCount(0);
+    await artistBox(page, first).uncheck();
+    await expect(page.getByText(`${first} removed`)).toBeVisible();
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(artistBox(page, first)).toBeChecked();
+  });
 
-    const nameInput = page.locator('input[name="name"]');
-    await nameInput.fill("Jane Booker");
-    await expect(clearButton).toBeVisible();
+  test("counts recommendations up to the 12-request limit", async ({ page }) => {
+    await openContact(page);
+    const names = await rosterNames(page);
+    for (const name of names) await artistBox(page, name).check();
+    await page.getByRole("checkbox", { name: "Ask AAA for recommendations" }).check();
 
-    page.once("dialog", async (dialog) => dialog.accept());
-    await clearButton.click();
-    await expect(nameInput).toHaveValue("");
-    await expect(clearButton).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Reset form", exact: true })).toHaveCount(0);
+    const more = page.getByRole("button", { name: "One more recommendation" });
+    const fewer = page.getByRole("button", { name: "One fewer recommendation" });
+    const count = page.locator(".recommend-count output");
+    await expect(fewer).toBeDisabled();
+    while (names.length + Number(await count.textContent()) < 12) await more.click();
+    await expect(more).toBeDisabled();
+    await expect(page.getByText("You can include up to 12 requests in one quote.")).toBeVisible();
 
-    const dimensions = await page.evaluate(() => ({
-      innerWidth: window.innerWidth,
-      scrollWidth: document.documentElement.scrollWidth,
-    }));
-    expect(dimensions.scrollWidth).toBeLessThanOrEqual(dimensions.innerWidth);
+    const full = await count.textContent();
+    await fewer.click();
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(count).toHaveText(full ?? "");
+    await page.getByRole("checkbox", { name: "Ask AAA for recommendations" }).uncheck();
+    await expect(count).toHaveCount(0);
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(count).toHaveText(full ?? "", { timeout: 1_000 });
+  });
+});
 
-    const dateBox = await page.locator('input[name="date"]').boundingBox();
-    expect(dateBox).not.toBeNull();
-    expect(dateBox!.x + dateBox!.width).toBeLessThanOrEqual(dimensions.innerWidth);
+test.describe("booking concierge: event", () => {
+  test("lays out date, details and set time in aligned panels", async ({ page }) => {
+    await openContact(page);
+    await chooseArtists(page, 1);
+    await toEvent(page);
+
+    const panels = await page
+      .locator(".event-panel")
+      .evaluateAll((items) =>
+        items.map((item) => item.getBoundingClientRect().toJSON() as DOMRect)
+      );
+    expect(panels).toHaveLength(3);
+    for (let index = 1; index < panels.length; index += 1) {
+      expect(Math.abs(panels[index].x - panels[0].x)).toBeLessThan(1);
+      expect(Math.abs(panels[index].width - panels[0].width)).toBeLessThan(1);
+      expect(panels[index].y).toBeGreaterThan(panels[index - 1].y + panels[index - 1].height);
+    }
+
+    // D3: three empty native fields; empty means not confirmed yet.
+    for (const id of ["event-date", "event-start", "event-end"])
+      await expect(page.locator(`#${id}`)).toHaveValue("");
+    // L2: Country comes before City because the city list depends on it.
+    const labels = await page.locator(".event-fields .field-label").allInnerTexts();
+    expect(labels.indexOf("Country")).toBeLessThan(labels.indexOf("City"));
+    await expect(page.locator(".about-lead")).toHaveText(
+      "Share what you know and leave the rest blank."
+    );
+    await expect(page.locator("#stage-panel-title")).toHaveText("Set time");
+    await page
+      .locator(".field", { hasText: "Event type" })
+      .locator("select")
+      .selectOption("Festival");
+    await expect(page.locator("#stage-panel-title")).toHaveText("Lineup");
+  });
+
+  test("loads city suggestions for the chosen country and accepts free text", async ({ page }) => {
+    await openContact(page);
+    await chooseArtists(page, 1);
+    await toEvent(page);
+    const city = page.getByPlaceholder(/Start typing a city|Choose a country first/);
+    await expect(city).toBeDisabled();
+    const country = page.getByPlaceholder("Start typing a country…");
+    await country.fill("Brazil");
+    await country.press("Enter");
+    await expect(city).toBeEnabled();
+    await city.fill("Sao Paulo");
+    await expect(
+      page.getByRole("option", { name: "Sao Paulo", exact: true }).first()
+    ).toBeVisible();
+    await city.fill("My small town");
+    await expect(city).toHaveValue("My small town");
+
+    // A new country clears the city and sets the currency.
+    await country.fill("United Kingdom");
+    await country.press("Enter");
+    await expect(city).toHaveValue("");
+    await page.getByRole("button", { name: "Next: budget" }).click();
+    await expect(page.getByRole("combobox", { name: "Currency" })).toHaveValue("GBP");
+  });
+
+  test("keeps Set details, tempo and summaries in step", async ({ page }) => {
+    await openContact(page);
+    const [first] = await chooseArtists(page, 1);
+    await toEvent(page);
+
+    const details = await setDetails(page, first);
+    await details.getByLabel("Estimated start").fill("22:00");
+    await details.getByLabel("Length").selectOption("60");
+    await expect(details.locator(".set-ends")).toHaveText("ends 23:00");
+    await details.getByLabel("Role").selectOption("Headline");
+    await details.getByLabel("Tempo").selectOption("custom");
+    await details.getByLabel("BPM from").selectOption("130");
+    await details.getByLabel("BPM to").selectOption("140");
+    // B3: the upper list starts at the lower bound, and a higher lower bound clears it.
+    const upper = await details.getByLabel("BPM to").locator("option").allInnerTexts();
+    expect(Math.min(...upper.slice(1).map(Number))).toBe(130);
+    await details.getByLabel("BPM from").selectOption("145");
+    await expect(details.getByLabel("BPM to")).toHaveValue("");
+    await details.getByLabel("BPM to").selectOption("150");
+    await page.getByRole("button", { name: `Done with ${first}` }).click();
+    await expect(page.locator(".set-details")).toHaveCount(0);
+    await expect(planRow(page, first).locator("[data-set-summary]")).toHaveText(
+      "22:00–23:00 · Headline · 145–150 BPM"
+    );
+  });
+
+  test("makes, splits and suggests B2B acts", async ({ page }) => {
+    await openContact(page);
+    const [a, b] = await chooseArtists(page, 2);
+    await toEvent(page);
+    await expect(page.locator(".b2b-check")).toHaveCount(0);
+
+    // P2: the merge icon opens selection with that artist ticked; Make B2B needs two.
+    await page.getByRole("button", { name: `Make a B2B with ${a}`, exact: true }).click();
+    await expect(page.getByRole("checkbox", { name: `Select ${a} for the B2B` })).toBeChecked();
+    await expect(page.getByRole("button", { name: "Make B2B", exact: true })).toBeDisabled();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(page.locator(".b2b-check")).toHaveCount(0);
+
+    await makeB2b(page, [a, b]);
+    expect(await planRows(page)).toEqual([`${a} b2b ${b}`]);
+    await page.getByRole("button", { name: `Split ${a} b2b ${b} into separate sets` }).click();
+    expect(await planRows(page)).toEqual([a, b]);
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    expect(await planRows(page)).toEqual([`${a} b2b ${b}`]);
+    await page.getByRole("button", { name: `Split ${a} b2b ${b} into separate sets` }).click();
+
+    // Back-to-back sets are fine; overlapping ones are flagged with a B2B shortcut.
+    let details = await setDetails(page, a);
+    await details.getByLabel("Estimated start").fill("22:00");
+    await details.getByLabel("Length").selectOption("60");
+    details = await setDetails(page, b);
+    await details.getByLabel("Length").selectOption("60");
+    await details.getByLabel("Estimated start").fill("23:00");
+    const warnings = page.locator(".stage-warnings [data-timing-kind]");
+    await expect(warnings).toHaveCount(0);
+    await details.getByLabel("Estimated start").fill("22:30");
+    await expect(warnings.first()).toContainText(`${a} and ${b} overlap by 30 minutes.`);
+    await page.getByRole("button", { name: "Make it a B2B" }).click();
+    expect(await planRows(page)).toEqual([`${a} b2b ${b}`]);
+    await expect(warnings).toHaveCount(0);
+  });
+
+  test("keeps a B2B name on one line wherever the row has room", async ({ page }) => {
+    test.skip(test.info().project.name !== "desktop-chromium", "Resizes one browser");
+    await openContact(page);
+    const names = await chooseArtists(page, 2);
+    await toEvent(page);
+    await makeB2b(page, names);
+    const heading = page.locator(".stage-artists > li h4").first();
+    for (const width of [600, 820, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const lines = await heading.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return element.getBoundingClientRect().height / Number.parseFloat(style.lineHeight);
+      });
+      expect(Math.round(lines), `B2B name wraps at ${width}px`).toBe(1);
+    }
+  });
+});
+
+test.describe("booking concierge: contact and review", () => {
+  test("flags missing contact details inline and clears them as they are fixed", async ({
+    page,
+  }) => {
+    await openContact(page);
+    await chooseArtists(page, 1);
+    await toEvent(page);
+    await toContact(page);
+    await expect(page.locator(".required-legend")).toHaveText("* Required");
+
+    await page.getByRole("button", { name: "Review enquiry" }).click();
+    expect(new URL(page.url()).hash).toBe("#contact");
+    const name = page.locator("#contact-name");
+    const email = page.locator('input[name="email"]');
+    await expect(name).toHaveAttribute("aria-invalid", "true");
+    await expect(email).toHaveAttribute("aria-invalid", "true");
+    await expect(name).toBeFocused();
+    await expect(page.locator(".field-error")).toHaveText([
+      "Add your name.",
+      "Add an email address.",
+    ]);
+
+    await name.fill("Jane Booker");
+    await expect(name).not.toHaveAttribute("aria-invalid", "true");
+    await email.fill("jane@hotmail.");
+    await email.blur();
+    const ids = (await email.getAttribute("aria-describedby"))?.split(/\s+/).filter(Boolean) ?? [];
+    expect(ids.length).toBeGreaterThan(0);
+    for (const id of ids) await expect(page.locator(`[id="${id}"]`)).toBeVisible();
+
+    await email.fill("jane@example.com");
+    await page.getByRole("button", { name: "Other WhatsApp number" }).click();
+    const other = page.getByLabel("Other WhatsApp number or @username");
+    await expect(other).toBeFocused();
+    await other.fill("not a number");
+    await page.getByRole("button", { name: "Review enquiry" }).click();
+    await expect(other).toHaveAttribute("aria-invalid", "true");
+    await other.fill("@janebooker");
+    await page.getByRole("button", { name: "Review enquiry" }).click();
+    await expect(page.getByRole("heading", { name: "Review your enquiry" })).toBeVisible();
   });
 
   test("offers regional email domains without assuming one after @", async ({ browser }) => {
@@ -106,406 +346,198 @@ test.describe("booking form regression coverage", () => {
       hasTouch: true,
     });
     const page = await context.newPage();
-    await page.goto("/contact");
+    await openContact(page);
+    await chooseArtists(page, 1);
+    await toEvent(page);
+    await toContact(page);
 
-    const emailInput = page.locator('input[name="email"]');
+    const email = page.locator('input[name="email"]');
     const suggestions = page.locator('button[aria-label^="Complete email as"]');
-
-    await emailInput.fill("jane@");
+    await email.fill("jane@");
     await expect(suggestions).toHaveCount(0);
-
-    await emailInput.fill("jane@hotmail.");
-    await expect(suggestions).toHaveCount(3);
+    await email.fill("jane@hotmail.");
     await expect(suggestions).toHaveText(["@hotmail.co.uk", "@hotmail.com", "@hotmail.fr"]);
-
     await page.getByRole("button", { name: "+5 more", exact: true }).click();
     await expect(suggestions).toHaveCount(8);
     await page.locator('button[aria-label="Complete email as jane@hotmail.co.uk"]').click();
-    await expect(emailInput).toHaveValue("jane@hotmail.co.uk");
+    await expect(email).toHaveValue("jane@hotmail.co.uk");
     await expect(suggestions).toHaveCount(0);
-
     await context.close();
   });
 
-  test("renders the country selector without waiting for visitor intent", async ({ browser }) => {
-    const context = await browser.newContext({ viewport: { width: 375, height: 500 } });
-    const page = await context.newPage();
-    await seedMediaConsent(page);
-    await page.goto("/contact");
-
-    const phoneInput = page.locator('input[name="phone"]');
-    const phoneField = page.locator(".aaa-phone-field").filter({ has: phoneInput });
-    const countryButton = phoneField.locator(".iti__selected-country");
-    await expect(countryButton).toHaveAttribute("aria-label", "Select country for phone number");
-    await expect(countryButton.locator(".iti__selected-dial-code")).toHaveText("");
-    await expect(countryButton.locator(".iti__globe-svg")).toBeVisible();
-    await expect(phoneInput).not.toBeFocused();
-    await countryButton.click();
-    await expect(page.locator(".iti__country").first()).toContainText("Afghanistan");
-    await expect(page.locator(".iti__country").first()).toContainText("+93");
-    await page.locator(".iti__country").first().click();
-    await expect(countryButton).toHaveAttribute(
-      "aria-label",
-      "Change country for phone number, currently selected Afghanistan (+93)"
-    );
-
-    await page
-      .locator('input[name="whatsapp-contact-method"][value="number"]')
-      .check({ force: true });
-    const whatsappInput = page.locator('input[name="whatsapp"]');
-    const whatsappField = page.locator(".aaa-phone-field").filter({ has: whatsappInput });
-    const whatsappCountryButton = whatsappField.locator(".iti__selected-country");
-    await expect(whatsappCountryButton).toHaveAttribute(
-      "aria-label",
-      "Change country for phone number, currently selected Afghanistan (+93)"
-    );
-
-    await whatsappField.getByRole("button", { name: "Clear country selection" }).click();
-    await expect(whatsappCountryButton).toHaveAttribute(
-      "aria-label",
-      "Select country for phone number"
-    );
-    await expect(whatsappCountryButton.locator(".iti__globe-svg")).toBeVisible();
-    await expect(countryButton).toHaveAttribute(
-      "aria-label",
-      "Change country for phone number, currently selected Afghanistan (+93)"
-    );
-
-    await phoneField.getByRole("button", { name: "Clear country selection" }).click();
-    await expect(countryButton).toHaveAttribute("aria-label", "Select country for phone number");
-    await expect(countryButton.locator(".iti__globe-svg")).toBeVisible();
-
-    await context.close();
-  });
-
-  test("keeps explicit countries stable across shared calling codes", async ({ page }) => {
-    await page.goto("/contact");
-
-    const phoneInput = page.locator('input[name="phone"]');
-    const phoneField = page.locator(".aaa-phone-field").filter({ has: phoneInput });
-    const phoneCountry = phoneField.locator(".iti__selected-country");
-
-    await phoneInput.fill("+358 18 12345");
-    await expect(phoneCountry).toHaveAttribute(
-      "aria-label",
-      "Change country for phone number, currently selected Åland Islands (+358)"
-    );
-    await phoneInput.fill("");
-    await phoneField.getByRole("button", { name: "Clear country selection" }).click();
-
-    await selectPhoneCountry(page, phoneField, "Jersey");
-
-    await phoneInput.fill("01534 123456");
-    await expect(phoneCountry).toHaveAttribute(
-      "aria-label",
-      "Change country for phone number, currently selected Jersey (+44)"
-    );
-    await expect
-      .poll(async () => (await phoneInput.inputValue()).replace(/\D/g, ""))
-      .toBe("01534123456");
-    await expect
-      .poll(async () =>
-        page.evaluate(() => {
-          const draft = window.sessionStorage.getItem("aaa-booking-draft-v1");
-          return draft ? JSON.parse(draft).form.phone : null;
-        })
-      )
-      .toBe("+441534123456");
-    await phoneInput.blur();
-    await expect(phoneField.getByRole("status")).toHaveCount(0);
-    await expect(page.getByText("Enter a valid international phone number")).toHaveCount(0);
-
-    await phoneInput.fill("");
-    await page
-      .locator('input[name="whatsapp-contact-method"][value="number"]')
-      .check({ force: true });
-    const whatsappInput = page.locator('input[name="whatsapp"]');
-    const whatsappField = page.locator(".aaa-phone-field").filter({ has: whatsappInput });
-    const whatsappCountry = whatsappField.locator(".iti__selected-country");
-    await expect(whatsappCountry).toHaveAttribute(
-      "aria-label",
-      "Change country for phone number, currently selected Jersey (+44)"
-    );
-
-    await whatsappInput.fill("20 7946 0018");
-    await expect(whatsappCountry).toHaveAttribute(
-      "aria-label",
-      "Change country for phone number, currently selected Jersey (+44)"
-    );
-    await expect(whatsappField.getByRole("status")).toHaveCount(0);
-    await whatsappInput.blur();
-    await expect(whatsappCountry).toHaveAttribute(
-      "aria-label",
-      "Change country for phone number, currently selected Jersey (+44)"
-    );
-    await expect(whatsappField.getByRole("status")).toHaveCount(0);
-    await expect(page.getByText(/This number looks like/)).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /^Use .+/ })).toHaveCount(0);
-    await expect(page.getByText("Enter a valid international WhatsApp number")).toHaveCount(0);
-  });
-
-  test("never rewrites digits typed into phone number fields", async ({ page }) => {
-    await page.goto("/contact");
-
-    const phoneInput = page.locator('input[name="phone"]');
-    const phoneField = page.locator(".aaa-phone-field").filter({ has: phoneInput });
+  test("never rewrites digits typed into the phone field", async ({ page }) => {
+    await openContact(page);
+    await chooseArtists(page, 1);
+    await toEvent(page);
+    await toContact(page);
+    const phone = page.locator('input[name="phone"]');
+    const field = page.locator(".aaa-phone-field").filter({ has: phone });
     for (const { country, digits } of FICTIONAL_NATIONAL_NUMBERS) {
-      await phoneInput.fill("");
-      await expect(phoneInput).toHaveValue("");
-      await selectPhoneCountry(page, phoneField, country);
-      await expect(phoneField.locator(".iti__selected-country")).toHaveAttribute(
-        "aria-label",
-        new RegExp(`currently selected ${country}`)
-      );
-      await expectEveryTypedDigitPreserved(phoneInput, digits);
-      await expect(phoneField.locator(".iti__selected-country")).toHaveAttribute(
-        "aria-label",
-        new RegExp(`currently selected ${country}`)
-      );
-    }
-
-    await phoneInput.fill("");
-    await page
-      .locator('input[name="whatsapp-contact-method"][value="number"]')
-      .check({ force: true });
-    const whatsappInput = page.locator('input[name="whatsapp"]');
-    const whatsappField = page.locator(".aaa-phone-field").filter({ has: whatsappInput });
-    for (const { country, digits } of FICTIONAL_NATIONAL_NUMBERS) {
-      await whatsappInput.fill("");
-      await expect(whatsappInput).toHaveValue("");
-      await selectPhoneCountry(page, whatsappField, country);
-      await expect(whatsappField.locator(".iti__selected-country")).toHaveAttribute(
-        "aria-label",
-        new RegExp(`currently selected ${country}`)
-      );
-      await expectEveryTypedDigitPreserved(whatsappInput, digits);
-      await expect(whatsappField.locator(".iti__selected-country")).toHaveAttribute(
+      await phone.fill("");
+      await selectPhoneCountry(page, field, country);
+      await expectEveryTypedDigitPreserved(phone, digits);
+      await expect(field.locator(".iti__selected-country")).toHaveAttribute(
         "aria-label",
         new RegExp(`currently selected ${country}`)
       );
     }
   });
 
-  test("keeps WhatsApp usernames clean while showing the fixed @ prefix", async ({ page }) => {
-    await page.goto("/contact");
+  test("lists what is not added yet and edits each section", async ({ page }) => {
+    await openContact(page);
+    await chooseArtists(page, 1);
+    await toEvent(page);
+    await toContact(page);
+    await page.locator("#contact-name").fill("Jane Booker");
+    await page.locator('input[name="email"]').fill("jane@example.com");
+    await page.getByRole("button", { name: "Review enquiry" }).click();
 
-    await page
-      .locator('input[name="whatsapp-contact-method"][value="username"]')
-      .check({ force: true });
-    const usernameInput = page.locator('input[name="whatsappUsername"]');
-    await usernameInput.fill("@aaa-booking");
-
-    await expect(usernameInput).toHaveValue("aaa-booking");
-    await expect(usernameInput.locator("xpath=..")).toContainText("@");
-    await expect(page.locator('input[name="whatsappUsernameKey"]')).toHaveCount(0);
-  });
-
-  test("collapses completed artist cards and calculates exact timing", async ({ page }) => {
-    await page.goto("/contact");
-
-    await page.locator('select[name="booking-0-artist"]').selectOption({ index: 1 });
-    await page.getByRole("button", { name: "Add another artist", exact: true }).click();
-
-    const firstArtistToggle = page.locator('button[aria-controls="artist-booking-0"]');
-    const secondArtistToggle = page.locator('button[aria-controls="artist-booking-1"]');
-    await expect(firstArtistToggle).toHaveAttribute("aria-expanded", "false");
-    await expect(secondArtistToggle).toHaveAttribute("aria-expanded", "true");
-
-    await page.locator('select[name="booking-1-artist"]').selectOption({ index: 2 });
-    await page.locator('input[name="booking-1-timing-mode"][value="times"]').check();
-    await page.locator('input[name="booking-1-start"]').fill("22:30");
-    await page.locator('input[name="booking-1-finish"]').fill("00:00");
-    await expect(page.getByRole("status").filter({ hasText: "1 hour 30 minutes" })).toBeVisible();
-  });
-
-  test("uses EUR by default and submits an artist discussion without a booking", async ({
-    page,
-  }) => {
-    let requestBody: Record<string, unknown> | undefined;
-    await page.route("**/api/enquiries", async (route) => {
-      requestBody = route.request().postDataJSON() as Record<string, unknown>;
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({ ok: true }),
-      });
-    });
-    await page.goto("/contact");
-
-    await page.locator('button[aria-controls="section-budget"]').click();
-    await expect(page.locator('select[name="currency"]')).toHaveValue("EUR");
-    await expect(page.locator('select[name="currency"] option').first()).toHaveAttribute(
-      "value",
-      "EUR"
+    const review = page.locator(".review-stack");
+    await expect(review).toContainText(/Date\s*TBC/);
+    await expect(review).toContainText(/Event hours\s*TBC/);
+    await expect(review).toContainText(
+      /Not added yet\s*Event · Type · Venue · Location · Ticketing · Other artists/
     );
-    await expect(page.getByRole("option", { name: "Open to suggestions" })).toHaveCount(0);
-
-    const firstArtist = page.locator('select[name="booking-0-artist"]');
-    await firstArtist.selectOption({ index: 1 });
-    const discuss = page.getByRole("checkbox", { name: /Contact me to discuss/ });
-    await discuss.check();
-    await expect(page.locator('select[name^="booking-"][name$="-artist"]')).toBeHidden();
-    await expect(page.getByRole("button", { name: "Add another artist" })).toBeHidden();
-
-    await discuss.uncheck();
-    await expect(firstArtist).toHaveValue("");
-    await discuss.check();
-    await page.locator('input[name="name"]').fill("Jane Booker");
-    await page.locator('input[name="email"]').fill("jane@example.com");
-    await page.locator('input[name="date"]').fill("2026-12-01");
-    await waitForTurnstileToken(page);
-    await page.getByRole("button", { name: "Send Enquiry", exact: true }).click();
-
-    await expect(page.getByRole("heading", { name: "Enquiry sent" })).toBeVisible({
-      timeout: 15_000,
-    });
-    expect(requestBody).toMatchObject({
-      contactToDiscuss: true,
-      bookings: [],
-      currency: "EUR",
-    });
+    for (const [label, hash] of [
+      ["Edit artists", "#artists"],
+      ["Edit event", "#event"],
+      ["Edit budget", "#budget"],
+      ["Edit contact", "#contact"],
+    ]) {
+      await page.getByRole("button", { name: label, exact: true }).click();
+      expect(new URL(page.url()).hash).toBe(hash);
+      await page.getByRole("button", { name: "Review, step 5 of 5" }).click();
+    }
+    await page.getByRole("button", { name: "Add event details" }).click();
+    expect(new URL(page.url()).hash).toBe("#event");
   });
 
-  test("loads local city suggestions and still accepts free text", async ({ page }) => {
-    await page.goto("/contact");
-    await page.locator('button[aria-controls="section-event"]').click();
-
-    const countryInput = page.locator('input[name="country"]');
-    await countryInput.fill("Brazil");
-    await countryInput.press("Enter");
-    await expect(countryInput.locator("xpath=..").locator(".iti__br")).toBeVisible();
-
-    const cityInput = page.locator('input[name="city"]');
-    await expect(cityInput).toBeEnabled();
-    await cityInput.fill("Sao Paulo");
-    await expect(
-      page.getByRole("option", { name: "Sao Paulo", exact: true }).first()
-    ).toBeVisible();
-
-    await cityInput.fill("My small town");
-    await expect(cityInput).toHaveValue("My small town");
-  });
-
-  test("submits structured enquiry data through the first-party API", async ({ page }) => {
-    let requestBody: Record<string, unknown> | undefined;
+  test("submits the concierge payload and clears the draft", async ({ page }) => {
+    let body: Record<string, unknown> | undefined;
     await page.route("**/api/enquiries", async (route) => {
-      requestBody = route.request().postDataJSON() as Record<string, unknown>;
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({ ok: true }),
-      });
+      body = route.request().postDataJSON() as Record<string, unknown>;
+      await route.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' });
     });
-    await page.goto("/contact");
-
-    await page.locator('input[name="name"]').fill("Jane Booker");
+    await openContact(page);
+    const [a, b] = await chooseArtists(page, 2);
+    await page.getByRole("checkbox", { name: "Ask AAA for recommendations" }).check();
+    await toEvent(page);
+    await page.locator("#event-date").fill("2026-12-01");
+    await makeB2b(page, [a, "Artist recommendation"]);
+    const details = await setDetails(page, b);
+    await details.getByLabel("Estimated start").fill("21:00");
+    await details.getByLabel("Length").selectOption("90");
+    await details.getByLabel("Tempo").selectOption("driving");
+    await toContact(page);
+    await page.locator("#contact-name").fill("Jane Booker");
     await page.locator('input[name="email"]').fill("jane@example.com");
-    await page.locator('input[name="date"]').fill("2026-12-01");
-    await page.locator('select[name="booking-0-artist"]').selectOption({ index: 1 });
-    // Submitting before the widget's token arrives is refused client-side, so
-    // wait for the token like a real visitor effectively does.
-    await waitForTurnstileToken(page);
-    await page.getByRole("button", { name: "Send Enquiry", exact: true }).click();
+    await page.getByRole("button", { name: "Review enquiry" }).click();
+    await expect
+      .poll(() => page.evaluate((key) => localStorage.getItem(key), DRAFT_KEY))
+      .not.toBeNull();
 
-    // Mobile WebKit on busy CI runners regularly needs more than the global 5s
-    // expectation window here (twice killed scheduled deploys); the submit
-    // round-trip is mocked, so a generous timeout costs nothing when healthy.
+    await waitForTurnstileToken(page);
+    await page.getByRole("button", { name: "Send enquiry", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Enquiry sent" })).toBeVisible({
       timeout: 15_000,
     });
-    expect(requestBody).toMatchObject({
+    expect(body).toMatchObject({
       name: "Jane Booker",
       email: "jane@example.com",
       eventDate: "2026-12-01",
-      website: "",
-      contactToDiscuss: false,
-      bookings: [{ timingMode: "duration", durationMinutes: "60" }],
       currency: "EUR",
+      website: "",
+      bookings: [
+        { artist: a, b2b: 1 },
+        { artist: b, startTime: "21:00", durationMinutes: "90", tempoBand: "driving" },
+        { artist: "", recommendation: true, b2b: 1 },
+      ],
     });
-    expect(requestBody?.submissionId).toMatch(/^[0-9a-f-]{36}$/i);
-    expect(requestBody).not.toHaveProperty("startedAt");
-    expect(requestBody).not.toHaveProperty("whatsappUsernameKey");
-    expect(requestBody).not.toHaveProperty("_subject");
-  });
-
-  test("preserves an in-progress draft across navigation and prefill", async ({ page }) => {
-    const storedDraft = () =>
-      page.evaluate(() => window.sessionStorage.getItem("aaa-booking-draft-v1"));
-    const nameInput = await openDraftContact(page);
-    await nameInput.fill("Jane Draft");
-    await page.locator('input[name="email"]').fill("jane@example.com");
-    await expect.poll(storedDraft).not.toBeNull();
-
-    // Navigate away and back: the draft is restored.
-    await page.goto("/privacy", { waitUntil: "domcontentloaded" });
-    await openDraftContact(page);
-    await expect(nameInput).toHaveValue("Jane Draft");
-    await expect(page.locator('input[name="email"]')).toHaveValue("jane@example.com");
-
-    // A booking link with prefill parameters starts a fresh enquiry instead,
-    // without destroying the stored draft.
-    await openDraftContact(page, "/contact?artist=Krevix");
-    await expect(page.locator('select[name="booking-0-artist"]')).toHaveValue("Krevix");
-    await expect(nameInput).toHaveValue("");
-    await openDraftContact(page);
-    await expect(nameInput).toHaveValue("Jane Draft");
-  });
-
-  test("removes a cleared draft across navigation", async ({ page }) => {
-    const storedDraft = () =>
-      page.evaluate(() => window.sessionStorage.getItem("aaa-booking-draft-v1"));
-    const nameInput = await openDraftContact(page);
-    await nameInput.fill("Jane Draft");
-    await page.locator('input[name="email"]').fill("jane@example.com");
-    await expect.poll(storedDraft).not.toBeNull();
-
-    // Clearing the form removes the draft permanently.
-    page.once("dialog", (dialog) => dialog.accept());
-    await page.getByRole("button", { name: "Clear form", exact: true }).click();
-    await expect(nameInput).toHaveValue("");
-    await expect.poll(storedDraft).toBeNull();
-    await page.goto("/privacy", { waitUntil: "domcontentloaded" });
-    await openDraftContact(page);
-    await expect(nameInput).toHaveValue("");
-  });
-
-  test("clears the stored draft after a successful submission", async ({ page }) => {
-    await page.route("**/api/enquiries", async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({ ok: true }),
-      });
-    });
-    await page.goto("/contact");
-    await page.locator('input[name="name"]').fill("Jane Booker");
-    await page.locator('input[name="email"]').fill("jane@example.com");
-    await page.locator('input[name="date"]').fill("2026-12-01");
-    await page.locator('select[name="booking-0-artist"]').selectOption({ index: 1 });
+    expect(body?.submissionId).toMatch(/^[0-9a-f-]{36}$/i);
     await expect
-      .poll(() => page.evaluate(() => window.sessionStorage.getItem("aaa-booking-draft-v1")))
-      .not.toBeNull();
-
-    // Same Turnstile token wait as the submit test above: never race the widget.
-    await waitForTurnstileToken(page);
-    await page.getByRole("button", { name: "Send Enquiry", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Enquiry sent" })).toBeVisible({
-      timeout: 15_000,
-    });
-    await expect
-      .poll(() => page.evaluate(() => window.sessionStorage.getItem("aaa-booking-draft-v1")))
+      .poll(() => page.evaluate((key) => localStorage.getItem(key), DRAFT_KEY))
       .toBeNull();
   });
 
-  test("associates email errors and suggestions with the input", async ({ page }) => {
-    await page.goto("/contact");
-    const emailInput = page.locator('input[name="email"]');
-    await emailInput.fill("jane@hotmail.");
-    await emailInput.blur();
-
-    const describedBy = await emailInput.getAttribute("aria-describedby");
-    const ids = describedBy?.split(/\s+/).filter(Boolean) ?? [];
-    expect(ids).toHaveLength(2);
-    for (const id of ids) await expect(page.locator(`[id="${id}"]`)).toBeVisible();
+  test("restores the draft after leaving the page", async ({ page }) => {
+    await openContact(page);
+    const names = await chooseArtists(page, 2);
+    await expect
+      .poll(() => page.evaluate((key) => localStorage.getItem(key), DRAFT_KEY))
+      .not.toBeNull();
+    await page.goto("/privacy", { waitUntil: "domcontentloaded" });
+    await openContact(page);
+    for (const name of names) await expect(artistBox(page, name)).toBeChecked();
   });
+});
+
+// Every width, not a few device sizes: nothing scrolls sideways and aligned things stay aligned.
+test("keeps every step inside the viewport and aligned from 320 to 1920 px", async ({ page }) => {
+  test.skip(test.info().project.name !== "desktop-chromium", "Resizes one browser");
+  test.setTimeout(120_000);
+  await openContact(page);
+  const names = await chooseArtists(page, 2);
+  await page.getByRole("checkbox", { name: "Ask AAA for recommendations" }).check();
+
+  const widths = [320, 360, 390, 430, 600, 768, 820, 1024, 1280, 1440, 1920];
+  const overflow = () =>
+    page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  const checkSteps = async (step: string, extra?: (width: number) => Promise<void>) => {
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await overflow(), `${step} scrolls sideways at ${width}px`).toBeLessThanOrEqual(0);
+      await extra?.(width);
+    }
+  };
+
+  await checkSteps("Artists", async (width) => {
+    // Name and genre share one left edge in every roster row.
+    const misaligned = await page.locator(".roster-row .artist-copy").evaluateAll(
+      (rows) =>
+        rows.filter((row) => {
+          const [name, genre] = [...row.children].map((child) => child.getBoundingClientRect().x);
+          return genre !== undefined && Math.abs(name - genre) > 1;
+        }).length
+    );
+    expect(misaligned, `roster name and genre misaligned at ${width}px`).toBe(0);
+  });
+
+  await toEvent(page);
+  await makeB2b(page, [names[0], names[1]]);
+  await setDetails(page, `${names[0]} b2b ${names[1]}`);
+  await checkSteps("Event", async (width) => {
+    const xs = await page
+      .locator(".event-panel")
+      .evaluateAll((panels) => panels.map((panel) => Math.round(panel.getBoundingClientRect().x)));
+    expect(new Set(xs).size, `event panels misaligned at ${width}px`).toBe(1);
+    // E1: a row's action icons stay on one line.
+    const tops = await page
+      .locator(".set-controls")
+      .first()
+      .locator("button")
+      .evaluateAll((buttons) =>
+        buttons.map((button) => Math.round(button.getBoundingClientRect().top))
+      );
+    expect(new Set(tops).size, `row actions wrap at ${width}px`).toBe(1);
+    const dock = await page
+      .locator(".dock-actions button")
+      .evaluateAll((buttons) =>
+        buttons.map((button) => Math.round(button.getBoundingClientRect().top))
+      );
+    expect(new Set(dock).size, `Back and Next wrap at ${width}px`).toBe(1);
+  });
+
+  await page.getByRole("button", { name: "Next: budget" }).click();
+  await checkSteps("Budget", async (width) => {
+    const selects = await page
+      .locator(".budget-row select")
+      .evaluateAll((items) => items.map((item) => Math.round(item.getBoundingClientRect().top)));
+    expect(new Set(selects).size, `budget row wraps at ${width}px`).toBe(1);
+  });
+  await page.getByRole("button", { name: "Next: contact" }).click();
+  await checkSteps("Contact");
+  await page.locator("#contact-name").fill("Jane Booker");
+  await page.locator('input[name="email"]').fill("jane@example.com");
+  await page.getByRole("button", { name: "Review enquiry" }).click();
+  await checkSteps("Review");
 });

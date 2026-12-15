@@ -265,7 +265,9 @@ export function timeSummary(set: SetDetails): string {
 }
 
 export function tempoSummary(set: SetDetails): string {
-  return tempoLabel(set.tempoBand, set.bpmMin, set.bpmMax).replace(/ BPM$/, "");
+  // Named bands read "Driving · 128–134" as in the prototype; custom ranges keep their BPM unit.
+  const label = tempoLabel(set.tempoBand, set.bpmMin, set.bpmMax);
+  return set.tempoBand === "custom" ? label : label.replace(/ BPM$/, "");
 }
 
 /** The one-line summary under each row: time, role, style, tempo and a recommendation's note. */
