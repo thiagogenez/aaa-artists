@@ -145,3 +145,19 @@ gigs:
     city: London
     country: UK
     ticketLink: https://www.skiddle.com/whats-on/London/Egg-Club/Fusion-360/43015898/
+
+  # Euphoria Weekender Malta — booking confirmed by AAA (#221); listing on Skiddle.
+  - date: "2027-05-26"
+    eventId: euphoria-weekender-malta-2027
+    venue: Gianpula Village
+    city: Rabat
+    country: Malta
+    ticketLink: https://www.skiddle.com/whats-on/malta/Gianpula-Village/Euphoria-Weekender-Malta-2027/42497444/
+
+  # Luminosity Beach Festival — booking confirmed by AAA (#221); listing on Skiddle.
+  - date: "2027-06-21"
+    eventId: luminosity-beach-festival-2027
+    venue: Bernie's Beachclub
+    city: Zandvoort
+    country: Netherlands
+    ticketLink: https://www.skiddle.com/festivals/luminosity-beach-festival/
