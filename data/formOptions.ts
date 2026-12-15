@@ -2,13 +2,6 @@
 // Capacity and budget ranges live in config/booking.js because the form and Worker
 // must share exactly the values that the API accepts.
 
-// value = ISO code used on submit, label = what the user sees.
-export const CURRENCIES = [
-  { code: "EUR", label: "€ EUR" },
-  { code: "GBP", label: "£ GBP" },
-  { code: "USD", label: "$ USD" },
-];
-
 export const COUNTRIES = [
   "United Kingdom",
   "Afghanistan",
