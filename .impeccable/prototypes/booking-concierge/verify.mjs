@@ -36,18 +36,60 @@ function stageArtists(page, stage) {
   return stageCard(page, stage).locator(".stage-artist h4").allTextContents();
 }
 
+// Set details (S1) open under one row at a time; these handles reopen it before each use.
 async function openTime(row) {
-  const button = row.locator("[data-action='edit-time']");
-  if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
-  return row.locator(".set-editor");
+  const ensure = async () => {
+    const button = row.locator("[data-action='open-details']");
+    if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
+  };
+  await ensure();
+  const handle = (locator) =>
+    new Proxy(locator, {
+      get(target, property) {
+        const value = target[property];
+        if (typeof value !== "function") return value;
+        return async (...args) => {
+          await ensure();
+          return value.apply(target, args);
+        };
+      },
+    });
+  return {
+    getByLabel: (label) => handle(row.getByLabel(label)),
+    locator: (selector) => handle(row.locator(selector)),
+  };
 }
 
+function minutesBetween(start, end) {
+  const toMinutes = (value) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
+  return (toMinutes(end) - toMinutes(start) + 24 * 60) % (24 * 60) || 24 * 60;
+}
+
+// The move icon moves at once when there is one other stage; otherwise it opens a stage menu.
 async function moveTo(row, label) {
-  await row.locator("[data-move-set]").selectOption({ label });
+  const button = row.locator("[data-action='open-move']");
+  if (await button.getAttribute("data-move-to")) {
+    assert.equal(await button.getAttribute("aria-label"), `Move to ${label}`);
+    await button.click();
+  } else {
+    await button.click();
+    await row.getByRole("button", { name: `Move to ${label}`, exact: true }).click();
+  }
 }
 
 async function addToStage(page, stage, artist) {
-  await stageCard(page, stage).locator("[data-add-artist]").selectOption({ label: artist });
+  const card = stageCard(page, stage);
+  await card.locator("[data-add-artist]").selectOption({ label: artist });
+  await card.locator("[data-action='add-artist']").click();
+}
+
+// Open the optional B2B selection, tick each artist's line, then use Make B2B.
+async function makeB2b(page, stage, artists) {
+  // P2: the first artist's merge icon opens selection with that artist already ticked.
+  await stageArtist(page, stage, artists[0]).locator("[data-action='start-b2b']").click();
+  for (const artist of artists.slice(1))
+    await stageArtist(page, stage, artist).locator("[data-b2b-pick]").check();
+  await stageCard(page, stage).getByRole("button", { name: "Make B2B", exact: true }).click();
 }
 
 async function removeStageCard(page, stage) {
@@ -98,7 +140,7 @@ for (const capture of [
   assert.equal(await rows.count(), 8);
   const recommend = rows
     .last()
-    .getByRole("checkbox", { name: "Ask AAA for a recommendation", exact: true });
+    .getByRole("checkbox", { name: "Ask AAA for recommendations", exact: true });
   const next = page.getByRole("button", { name: "Continue to event" });
   assert.equal(await roster.getByRole("checkbox").count(), 8);
   assert.equal(await rows.first().getByRole("checkbox", { name: "C-Systems" }).count(), 1);
@@ -155,7 +197,6 @@ for (const capture of [
   if (capture.width === 320) await recommend.press("Space");
   else if (capture.width === 390) await mark.tap();
   else await mark.click();
-  const request = page.getByRole("region", { name: "Artist recommendation", exact: true });
   assert.equal(await recommend.isChecked(), true);
   assert.equal(await recommend.evaluate((input) => input === document.activeElement), true);
   const [choiceBox, headerBox, dockBox] = await Promise.all([
@@ -171,32 +212,10 @@ for (const capture of [
       choiceBox.y + choiceBox.height <= dockBox.y,
     `${capture.name}: focused recommendation is obscured`
   );
-  await request.getByLabel("What sound do you have in mind?").fill("Melodic opening set");
-  await page.waitForFunction(() => {
-    const note = document.activeElement;
-    const rect = note.getBoundingClientRect();
-    return (
-      note.matches("textarea") &&
-      rect.top >= document.querySelector(".site-header").getBoundingClientRect().bottom &&
-      rect.bottom <= document.querySelector(".quote-continue").getBoundingClientRect().top
-    );
-  });
+  // Step 01 only chooses: no preference fields, notes or sliders.
+  assert.equal(await page.locator("#workArea select, #workArea textarea").count(), 0);
   assert.equal(await page.getByRole("slider").count(), 0);
   await page.screenshot({ path: `.impeccable/review/${capture.name}-chosen.png` });
-  await request.getByText("Set preferences", { exact: true }).focus();
-  await page.keyboard.press("Enter");
-  await request.getByLabel("Lineup role").selectOption("Opening");
-  assert.doesNotMatch(await request.innerText(), /\boptional\b/i);
-  assert.equal(await request.locator(":required").count(), 0);
-  for (const element of await request
-    .locator(".editor-fields select, textarea")
-    .all()) {
-    const box = await element.boundingBox();
-    assert.ok(box && box.x >= 0 && box.x + box.width <= capture.width);
-  }
-  await page.screenshot({ path: `.impeccable/review/${capture.name}-edit.png`, fullPage: true });
-  await request.locator(".request-preferences > summary").click();
-  assert.equal(await request.locator(".preference-value").innerText(), "Opening");
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   const nextBox = await next.boundingBox();
   assert.ok(
@@ -212,11 +231,7 @@ for (const capture of [
   await recommend.uncheck();
   assert.equal(await recommend.isChecked(), false);
   await page.getByRole("button", { name: "Undo", exact: true }).click();
-  assert.equal(
-    await request.getByLabel("What sound do you have in mind?").inputValue(),
-    "Melodic opening set"
-  );
-  assert.equal(await request.locator(".preference-value").innerText(), "Opening");
+  assert.equal(await recommend.isChecked(), true);
   await context.close();
 }
 
@@ -230,30 +245,13 @@ for (const capture of [
     "dark"
   );
   await eventPage.getByRole("checkbox", { name: "C-Systems" }).check();
-  const recommendation = eventPage.getByRole("checkbox", { name: "Ask AAA for a recommendation" });
-  const soundNote = eventPage.getByLabel("What sound do you have in mind?");
-  if (capture.width <= 980) {
-    await recommendation.tap();
-    await soundNote.tap();
-  } else {
-    await recommendation.check();
-    await soundNote.focus();
-  }
-  await eventPage.keyboard.type("Deep opening for a club night");
-  const visibleWhileTyping = await soundNote.evaluate(async (note) => {
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const rect = note.getBoundingClientRect();
-    return (
-      document.activeElement === note &&
-      rect.top >= document.querySelector(".site-header").getBoundingClientRect().bottom &&
-      rect.bottom <= document.querySelector(".quote-continue").getBoundingClientRect().top
-    );
-  });
-  assert.ok(visibleWhileTyping, `${capture.name}: note hidden after typing`);
+  const recommendation = eventPage.getByRole("checkbox", { name: "Ask AAA for recommendations" });
+  if (capture.width <= 980) await recommendation.tap();
+  else await recommendation.check();
   await eventPage.getByRole("button", { name: "Continue to event" }).click();
   await eventPage.getByRole("heading", { name: "Tell us about the event" }).waitFor();
-  assert.equal(await eventPage.locator(".event-panel").count(), 4);
-  assert.equal(await eventPage.locator(".event-panel > .panel-header").count(), 4);
+  assert.equal(await eventPage.locator(".event-panel").count(), 3);
+  assert.equal(await eventPage.locator(".event-panel > .panel-header").count(), 3);
   assert.equal(await eventPage.locator(".event-column").count(), 0);
   const eventPanelBoxes = await eventPage.locator(".event-panel").evaluateAll((panels) =>
     panels.map((panel) => {
@@ -268,17 +266,23 @@ for (const capture of [
       eventPanelBoxes[index].y > eventPanelBoxes[index - 1].y + eventPanelBoxes[index - 1].height
     );
   }
-  assert.ok(
-    eventPanelBoxes[0].height < 220,
-    "Unconfirmed date and time should occupy two compact rows"
-  );
+  // D3: three empty native fields, no switches; their labels line up with the other panels'.
+  assert.equal(await eventPage.locator(".schedule-fields input").count(), 3);
+  const [dateLabel, nameLabel] = await Promise.all([
+    eventPage.locator(".schedule-date .field-label").boundingBox(),
+    eventPage.locator(".event-fields .field-label").first().boundingBox(),
+  ]);
+  assert.equal(Math.round(dateLabel.x), Math.round(nameLabel.x), "Date lines up with Event name");
   assert.equal(
     await eventPage.getByLabel("Country", { exact: true }).getAttribute("placeholder"),
     "e.g. Germany"
   );
   await eventPage.getByRole("heading", { name: "Date & time" }).waitFor();
-  await eventPage.getByRole("heading", { name: "Event identity" }).waitFor();
-  await eventPage.getByRole("heading", { name: "Location" }).waitFor();
+  await eventPage.getByRole("heading", { name: "About the event", exact: true }).waitFor();
+  // L2: Country comes before City because the city list depends on the country.
+  const aboutLabels = await eventPage.locator(".event-fields .field-label").allTextContents();
+  assert.ok(aboutLabels.indexOf("Country") < aboutLabels.indexOf("City"));
+  assert.match(await eventPage.locator(".about-lead").innerText(), /Share what you know and leave the rest blank/);
   assert.equal(
     await eventPage.locator("#stage-layout-title").innerText(),
     "Your artists share one stage"
@@ -301,9 +305,9 @@ for (const capture of [
   const title = eventPage.locator("#stage-layout-title");
   const csMain = stageArtist(eventPage, "Stage 1", "C-Systems");
   const csTime = await openTime(csMain);
-  await csTime.getByLabel("Estimated start").fill("22:12");
-  await csTime.getByLabel("Estimated finish").fill("23:16");
-  assert.match(await csMain.innerText(), /22:12–23:16/);
+  await csTime.getByLabel("Estimated start").fill("22:00");
+  await csTime.getByLabel("Set length").selectOption("60");
+  assert.match(await csMain.innerText(), /–23:00/);
   await add.click();
   assert.equal(await title.innerText(), "Where will each artist play?");
   assert.ok(
@@ -318,7 +322,7 @@ for (const capture of [
   assert.deepEqual(await stageArtists(eventPage, "Stage 2"), []);
   assert.match(await stageCard(eventPage, "Stage 2").innerText(), /No AAA artist on this stage/);
   assert.ok(await add.isDisabled());
-  assert.match(await csMain.innerText(), /22:12–23:16/);
+  assert.match(await csMain.innerText(), /–23:00/);
   await nameStage(eventPage, 0, "Main stage", "2,000");
   await nameStage(eventPage, 1, "Psy", "300");
   await addToStage(eventPage, "Stage 2", "C-Systems");
@@ -329,43 +333,40 @@ for (const capture of [
     "C-Systems",
     "Artist recommendation",
   ]);
-  assert.equal(await csMain.locator("[data-move-set]").count(), 0, "No stage left to move to");
+  assert.equal(await csMain.locator("[data-action='open-move']").count(), 0, "No stage left to move to");
   await nameStage(eventPage, 1, "Psy room", "350");
   const csPsy = stageArtist(eventPage, "Stage 2", "C-Systems");
   const second = await openTime(csPsy);
   const secondStart = second.getByLabel("Estimated start"),
-    secondEnd = second.getByLabel("Estimated finish");
-  await secondStart.fill("22:13");
-  await secondEnd.fill("23:14");
+    secondEnd = second.getByLabel("Set length");
+  await secondEnd.selectOption("60");
+  await secondStart.fill("22:15");
   const warning = eventPage.locator("#timing-1 [data-timing-kind]");
   assert.match(
     await warning.innerText(),
-    /C-Systems.*Main stage and Psy room overlap by 61 minutes/
+    /C-Systems.*Main stage and Psy room overlap by 45 minutes/
   );
-  assert.equal(await secondEnd.evaluate((input) => document.activeElement === input), true);
+  assert.equal(await secondStart.evaluate((input) => document.activeElement === input), true);
   await eventPage
     .locator("#stage-details")
     .screenshot({ path: `.impeccable/review/${capture.name}-overlap.png` });
-  await secondEnd.fill("");
+  await secondEnd.selectOption("");
   assert.match(await warning.innerText(), /overlap\./);
-  await secondStart.fill("23:16");
+  await secondStart.fill("23:00");
   assert.match(await warning.innerText(), /just as/);
-  await secondStart.fill("23:31");
+  await secondStart.fill("23:15");
   assert.match(await warning.innerText(), /15 minutes between Main stage and Psy room/);
   await eventPage
     .locator("#stage-details")
     .screenshot({ path: `.impeccable/review/${capture.name}-short-gap.png` });
-  await secondStart.fill("23:32");
+  await secondStart.fill("23:30");
   assert.equal(await warning.count(), 0);
   const firstTime = await openTime(csMain);
-  await firstTime.getByLabel("Estimated finish").fill("23:55");
-  await openTime(csPsy);
-  await secondStart.fill("00:05");
-  assert.match(await warning.innerText(), /10 minutes between Main stage and Psy room/);
-  await openTime(csMain);
-  await firstTime.getByLabel("Estimated finish").fill("00:20");
-  await openTime(csPsy);
-  await secondEnd.fill("01:00");
+  await firstTime.getByLabel("Set length").selectOption("105");
+  await secondStart.fill("00:00");
+  assert.match(await warning.innerText(), /15 minutes between Main stage and Psy room/);
+  await firstTime.getByLabel("Set length").selectOption("135");
+  await secondEnd.selectOption("60");
   assert.match(await warning.innerText(), /overlap by 15 minutes/);
   await csPsy.getByRole("button", { name: "Remove C-Systems from this stage" }).click();
   assert.equal(await warning.count(), 0);
@@ -390,16 +391,16 @@ for (const capture of [
     "Artist recommendation",
   ]);
   assert.match(await warning.innerText(), /overlap by 15 minutes/);
-  await openTime(csPsy);
+  await secondEnd.focus();
   await eventPage.getByRole("button", { name: "Next: budget" }).click();
   await eventPage.getByRole("button", { name: "Back", exact: true }).click();
-  await eventPage.waitForFunction(() => document.activeElement?.id === "set-1-2-time");
-  assert.equal(await secondEnd.inputValue(), "01:00");
+  await eventPage.waitForFunction(() => document.activeElement?.id === "set-1-2-length");
+  assert.equal(await secondEnd.inputValue(), "60");
   await eventPage.getByRole("button", { name: "Back", exact: true }).click();
   await eventPage.getByRole("checkbox", { name: "C-Systems" }).uncheck();
   await eventPage.getByRole("button", { name: "Undo", exact: true }).click();
   await eventPage.getByRole("button", { name: "Continue to event" }).click();
-  assert.match(await csPsy.innerText(), /00:05–01:00/);
+  assert.match(await csPsy.innerText(), /–01:00/);
   assert.ok(await eventPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 
   const demo = eventPage.locator("#stage-details");
@@ -419,10 +420,11 @@ for (const capture of [
   assert.ok(await add.isEnabled());
   await nameStage(eventPage, 0, "Main room", "");
   const thiagoTent = stageArtist(eventPage, "Stage 2", "Thiago Genez");
-  assert.deepEqual(await thiagoTent.locator("[data-move-set] option").allTextContents(), [
-    "Move to…",
-    "Main room",
-  ]);
+  // Renaming a stage updates the move button's name and tooltip straight away.
+  assert.equal(
+    await thiagoTent.locator("[data-action='open-move']").getAttribute("aria-label"),
+    "Move to Main room"
+  );
   await moveTo(thiagoTent, "Main room");
   assert.ok(await add.isDisabled());
   await add.dispatchEvent("click");
@@ -464,10 +466,12 @@ for (const capture of [
   await removeStageCard(eventPage, "Stage 2");
   const stageNameInput = (stage) =>
     demo.getByRole("textbox", { name: `Stage name ${stage}`, exact: true });
-  assert.equal(await stageNameInput("Stage 2").inputValue(), "Club");
+  // Unnamed stages keep their creation label, so removing Stage 2 leaves Stage 3 as Stage 3.
+  assert.equal(await stageNameInput("Stage 3").inputValue(), "Club");
+  assert.equal(await stageCard(eventPage, "Stage 2").count(), 0);
   assert.match(
-    await stageArtist(eventPage, "Stage 2", "Thiago Genez").innerText(),
-    /23:00–00:00/
+    await stageArtist(eventPage, "Stage 3", "Thiago Genez").innerText(),
+    /–00:00/
   );
   await eventPage.locator('[data-action="undo-stage-removal"]').click();
   assert.equal(await stageNameInput("Stage 2").inputValue(), "Psy");
@@ -476,7 +480,7 @@ for (const capture of [
   assert.deepEqual(await stageArtists(eventPage, "Stage 1"), ["C-Systems", "Thiago Genez"]);
   assert.match(
     await stageArtist(eventPage, "Stage 1", "Thiago Genez").innerText(),
-    /23:00–00:00/,
+    /–00:00/,
     "An artist whose only stage is removed joins the first stage with the same time"
   );
 
@@ -488,7 +492,10 @@ for (const capture of [
   await eventPage.getByRole("button", { name: "Next: budget" }).click();
   await eventPage.getByRole("button", { name: "Back", exact: true }).click();
   assert.equal(await audienceOnly.inputValue(), "200–300");
-  assert.equal(await demo.getByRole("combobox").count(), 0);
+  assert.equal(await demo.locator("[data-action='open-move'], [data-add-artist]").count(), 0);
+  // On one shared stage the only picker left is B2B, one per artist.
+  assert.equal(await demo.locator("[data-b2b-pick]").count(), 0, "B2B selection is opt-in");
+  assert.equal(await demo.locator("[data-action='start-b2b']").count(), 2, "One merge icon per artist");
   assert.equal(await demo.getByRole("button", { name: "Remove stage" }).count(), 0);
   assert.equal(await eventPage.locator("#add-stage-hint").count(), 0);
   await demo.screenshot({ path: `.impeccable/review/${capture.name}-shared-default.png` });
@@ -498,8 +505,8 @@ for (const capture of [
   assert.equal(await title.innerText(), "Where will each artist play?");
   await moveTo(thiagoMain, "Stage 2");
   const thiagoSecond = stageArtist(eventPage, "Stage 2", "Thiago Genez");
-  assert.match(await thiagoSecond.innerText(), /23:00/);
-  assert.equal(await eventPage.evaluate(() => document.activeElement.id), "set-2-2-time");
+  assert.match(await thiagoSecond.locator("[data-set-summary]").innerText(), /from 23:00/);
+  assert.equal(await eventPage.evaluate(() => document.activeElement.id), "");
   assert.deepEqual(await stageArtists(eventPage, "Stage 1"), ["C-Systems"]);
   await demo.screenshot({ path: `.impeccable/review/${capture.name}-direct-stages.png` });
   await moveTo(stageArtist(eventPage, "Stage 1", "C-Systems"), "Stage 2");
@@ -516,18 +523,19 @@ for (const capture of [
   await removeStageCard(eventPage, "Stage 3");
   assert.equal(await eventPage.locator("[data-venue-stage]").count(), 2);
   await add.click();
-  await addToStage(eventPage, "Stage 3", "Thiago Genez");
-  const thiagoThird = stageArtist(eventPage, "Stage 3", "Thiago Genez");
-  assert.equal(await thiagoThird.locator("[data-action='edit-time']").innerText(), "Estimated time");
+  // A stage added after a removal takes a new label instead of reusing the removed one.
+  await addToStage(eventPage, "Stage 4", "Thiago Genez");
+  const thiagoThird = stageArtist(eventPage, "Stage 4", "Thiago Genez");
+  assert.equal(await thiagoThird.locator("[data-set-summary]").innerText(), "No set details yet");
   await eventPage.getByRole("button", { name: "Back", exact: true }).click();
   await eventPage.getByRole("checkbox", { name: "Mr B", exact: true }).check();
   await eventPage.getByRole("button", { name: "Continue to event" }).click();
   assert.deepEqual(await stageArtists(eventPage, "Stage 1"), ["C-Systems", "Mr B"]);
   const firstPicker = await stageArtist(eventPage, "Stage 1", "C-Systems")
-    .locator("[data-move-set]")
+    .locator("[data-action='open-move']")
     .boundingBox();
   const secondPicker = await stageArtist(eventPage, "Stage 1", "Mr B")
-    .locator("[data-move-set]")
+    .locator("[data-action='open-move']")
     .boundingBox();
   assert.ok(
     Math.abs(firstPicker.x - secondPicker.x) < 1 &&
@@ -543,13 +551,13 @@ for (const capture of [
   await eventPage.getByRole("button", { name: "Review enquiry" }).click();
   assert.match(
     await eventPage.locator(".review-stack").innerText(),
-    /Stages\s+Stage 1 \(200–300 people\) · Stage 2 · Stage 3/
+    /Stages\s+Stage 1 \(200–300 people\) · Stage 2 · Stage 4/
   );
   const reviewed = eventPage.locator(".review-lineup li");
   assert.match(await reviewed.filter({ hasText: "C-Systems" }).innerText(), /Stage 1/);
   assert.match(
     await reviewed.filter({ hasText: "Thiago Genez" }).innerText(),
-    /Stage 2 · Est\. 23:00/
+    /Stage 2 · Est\. from 23:00/
   );
   await eventPage.getByRole("button", { name: "Edit stages and set times" }).click();
   await eventPage.waitForFunction(() => document.activeElement.id === "stage-layout-title");
@@ -557,14 +565,14 @@ for (const capture of [
   await eventPage.getByRole("button", { name: "Review, step 5 of 5" }).click();
   assert.match(
     await reviewed.filter({ hasText: "Thiago Genez" }).innerText(),
-    /Stage 2 · Est\. 23:15/
+    /Stage 2 · Est\. from 23:15/
   );
   await eventContext.close();
 }
 
 const { context, page } = await openPrototype({ width: 1280, height: 900 }, "dark");
 
-const recommendOnly = page.getByRole("checkbox", { name: "Ask AAA for a recommendation" });
+const recommendOnly = page.getByRole("checkbox", { name: "Ask AAA for recommendations" });
 await recommendOnly.check();
 await page.getByRole("button", { name: "Continue to event" }).click();
 assert.equal(new URL(page.url()).hash, "#event");
@@ -573,64 +581,20 @@ const known = page
   .locator(".roster-row")
   .filter({ has: page.getByRole("checkbox", { name: "C-Systems" }) });
 assert.equal(await known.getByRole("checkbox").isChecked(), true);
-await known.locator(".request-preferences > summary").click();
-assert.doesNotMatch(await known.innerText(), /\boptional\b/i);
-await known.locator('[data-slot-bind="role"]').selectOption("Headline");
-await known.locator('[data-slot-bind="energy"]').selectOption("Driving");
-await known.locator(".request-preferences > summary").click();
 await recommendOnly.check();
-const help = page.getByRole("region", { name: "Artist recommendation", exact: true });
-await help.locator(".request-preferences > summary").click();
-await help.getByLabel("What sound do you have in mind?").fill("Melodic trance for the opening set");
-// BPM uses two native selects; "Any" leaves that end open and a reversed range is swapped.
-const bpmMin = help.locator('[data-slot-bind="bpmMin"]');
-const bpmMax = help.locator('[data-slot-bind="bpmMax"]');
-assert.equal(await page.getByRole("slider").count(), 0);
-assert.equal(await bpmMin.inputValue(), "");
-await bpmMin.selectOption("150");
-assert.equal(await help.locator(".preference-value").innerText(), "From 150 BPM");
-await bpmMax.selectOption("140");
-assert.deepEqual([await bpmMin.inputValue(), await bpmMax.inputValue()], ["140", "150"]);
-assert.equal(await help.locator(".preference-value").innerText(), "140–150 BPM");
-await help.locator(".request-preferences > summary").click();
 await page.getByRole("checkbox", { name: "FROGR" }).check();
-const frog = page
-  .locator(".roster-row")
-  .filter({ has: page.getByRole("checkbox", { name: "FROGR" }) });
-await known.locator(".request-preferences > summary").click();
-await frog.locator(".request-preferences > summary").click();
-assert.equal(
-  await known.locator(".request-preferences").evaluate((details) => details.open),
-  false,
-  "Opening one artist's preferences closes the others"
-);
-assert.equal(await page.locator(".request-preferences[open]").count(), 1);
-assert.equal(await frog.getByText("Change artist", { exact: true }).count(), 0);
-assert.match(await known.locator(".preference-value").innerText(), /Headline · Driving/);
 await page.getByRole("checkbox", { name: "FROGR" }).uncheck();
 await page.getByRole("checkbox", { name: "Krevix" }).check();
-const third = page
-  .locator(".roster-row")
-  .filter({ has: page.getByRole("checkbox", { name: "Krevix" }) });
-await third.locator(".request-preferences > summary").click();
-await third.locator('[data-slot-bind="role"]').selectOption("Support");
-await third.locator('[data-slot-bind="energy"]').selectOption("Driving");
 await page.getByRole("button", { name: "Continue to event" }).click();
 assert.equal(await page.getByText("Event so far", { exact: true }).count(), 0);
-const timeMode = page.getByRole("combobox", { name: "Time", exact: true });
-const dateMode = page.getByRole("combobox", { name: "Date", exact: true });
-assert.equal(await timeMode.inputValue(), "tbc");
-assert.equal(await page.locator('input[data-bind="event.start"]').count(), 0);
+// D3: Date, Starts and Ends are always there; empty means not confirmed yet.
+const eventDate = page.locator('input[data-bind="event.date"]');
+const eventStart = page.locator('input[data-bind="event.start"]');
+const eventEnd = page.locator('input[data-bind="event.end"]');
+assert.equal(await page.getByRole("combobox", { name: "Time", exact: true }).count(), 0);
+assert.equal(await eventDate.inputValue(), "");
 
-await dateMode.selectOption("confirmed");
-await page.getByRole("button", { name: "Next: budget" }).click();
-await page.waitForFunction(() => document.activeElement.id === "event-date");
-assert.match(await page.locator("#event-date-error").innerText(), /enter the date/i);
-await page.locator('input[data-bind="event.date"]').fill("2026-12-01");
-assert.equal(await page.locator("#event-date-error").count(), 0);
-await dateMode.selectOption("tbc");
-await dateMode.selectOption("confirmed");
-assert.equal(await page.locator('input[data-bind="event.date"]').inputValue(), "2026-12-01");
+await eventDate.fill("2026-12-01");
 await page.locator('input[data-bind="event.name"]').fill("AAA Winter Session");
 await page.locator('input[data-bind="event.country"]').fill("Netherlands");
 await page.locator('input[data-bind="event.city"]').fill("Amsterdam");
@@ -639,7 +603,31 @@ await page.getByRole("button", { name: "Add stage", exact: true }).click();
 await nameStage(page, 0, "Main stage", "2,000");
 await nameStage(page, 1, "Psy", "300");
 const csStages = stageArtist(page, "Stage 1", "C-Systems");
-await (await openTime(csStages)).getByLabel("Estimated start").fill("22:00");
+const csDetails = await openTime(csStages);
+await csDetails.getByLabel("Estimated start").fill("22:00");
+await csDetails.locator('[data-set-field="role"]').selectOption("Headline");
+await csDetails.locator('[data-set-field="energy"]').selectOption("Driving");
+assert.match(await csStages.locator("[data-set-summary]").innerText(), /from 22:00 · Headline · Driving/);
+// B3 tempo: a named band, or a custom range whose upper list starts at the lower bound.
+const helpRow = stageArtist(page, "Stage 1", "Artist recommendation");
+const helpDetails = await openTime(helpRow);
+assert.equal(await csStages.locator(".set-details").count(), 0, "One Set details open at a time");
+await helpDetails.getByLabel("What sound do you have in mind?").fill("Melodic trance for the opening set");
+await helpDetails.locator('[data-set-field="band"]').selectOption("custom");
+await helpDetails.locator('[data-set-field="bpmMin"]').selectOption("150");
+assert.ok(
+  !(await helpDetails.locator('[data-set-field="bpmMax"] option').allTextContents()).includes("145"),
+  "BPM to never offers a value below BPM from"
+);
+await helpDetails.locator('[data-set-field="bpmMax"]').selectOption("160");
+await helpDetails.locator('[data-set-field="bpmMin"]').selectOption("165");
+assert.equal(await helpDetails.locator('[data-set-field="bpmMax"]').inputValue(), "", "A higher lower bound clears the upper bound");
+await helpDetails.locator('[data-set-field="bpmMin"]').selectOption("140");
+await helpDetails.locator('[data-set-field="bpmMax"]').selectOption("150");
+assert.match(await helpRow.locator("[data-set-summary]").innerText(), /140–150 BPM · “Melodic trance for the opening set”/);
+await stageArtist(page, "Stage 1", "Krevix").locator("[data-action='open-details']").click();
+await stageArtist(page, "Stage 1", "Krevix").locator('[data-set-field="role"]').selectOption("Support");
+await stageArtist(page, "Stage 1", "Krevix").locator('[data-set-field="band"]').selectOption("driving");
 await moveTo(stageArtist(page, "Stage 1", "Krevix"), "Psy");
 const krevixTime = await openTime(stageArtist(page, "Stage 2", "Krevix"));
 await krevixTime.getByLabel("Estimated start").fill("22:00");
@@ -649,17 +637,10 @@ assert.equal(
   "Different artists can play concurrently"
 );
 await krevixTime.getByLabel("Estimated start").fill("23:30");
-await krevixTime.getByLabel("Estimated finish").fill("01:00");
-const helpSet = await openTime(stageArtist(page, "Stage 1", "Artist recommendation"));
-await helpSet.getByLabel("Estimated start").fill("19:45");
-await timeMode.selectOption("confirmed");
-await page.locator('input[data-bind="event.start"]').fill("21:00");
-await page.locator('input[data-bind="event.end"]').fill("02:00");
-await timeMode.selectOption("tbc");
-assert.equal(await page.locator('input[data-bind="event.start"]').count(), 0);
-await timeMode.selectOption("confirmed");
-assert.equal(await page.locator('input[data-bind="event.start"]').inputValue(), "21:00");
-assert.equal(await page.locator('input[data-bind="event.end"]').inputValue(), "02:00");
+await krevixTime.getByLabel("Set length").selectOption("90");
+await helpDetails.getByLabel("Estimated start").fill("19:45");
+await eventStart.fill("21:00");
+await eventEnd.fill("02:00");
 await page.locator('[data-action="next"]').click();
 await page.getByRole("heading", { name: "Set the total budget" }).waitFor();
 assert.equal(new URL(page.url()).hash, "#budget");
@@ -691,8 +672,12 @@ await page.locator('input[data-bind="contact.name"]').fill("Jane Booker");
 await page.locator('input[data-bind="contact.email"]').fill("jane@example.com");
 await page.getByLabel("Phone country code").selectOption("+31");
 await page.locator('input[data-bind="contact.phone"]').fill("612345678");
-await page.locator('select[data-bind="contact.whatsappMode"]').selectOption("different");
-await page.locator('input[data-bind="contact.whatsapp"]').fill("+31612345678");
+// Contact groups: WhatsApp is a tick for the same number, or a revealed field for another one.
+await page.locator('input[data-bind="contact.whatsappSame"]').check();
+await page.getByRole("button", { name: "Other WhatsApp number" }).click();
+await page.waitForFunction(() => document.activeElement?.id === "contact-whatsapp");
+await page.locator('input[data-bind="contact.whatsapp"]').fill("@janebooker");
+await page.locator('select[data-bind="contact.hearAbout"]').selectOption("Instagram");
 await page.locator('[data-action="next"]').click();
 
 await page.getByRole("heading", { name: "Review your enquiry" }).waitFor();
@@ -705,7 +690,7 @@ assert.match(reviewText, /01 Dec 2026/);
 const reviewArtists = page.locator(".review-lineup li");
 assert.match(
   await reviewArtists.filter({ hasText: "C-Systems" }).innerText(),
-  /Main stage · Est\. 22:00/i
+  /Main stage · Est\. from 22:00/i
 );
 assert.match(
   await reviewArtists.filter({ hasText: "Krevix" }).innerText(),
@@ -713,16 +698,19 @@ assert.match(
 );
 assert.match(
   await reviewArtists.filter({ hasText: "Artist recommendation" }).innerText(),
-  /Main stage · Est\. 19:45/i
+  /Main stage · Est\. from 19:45/i
 );
 assert.match(reviewText, /Stages\s+Main stage \(2,000 people\) · Psy \(300 people\)/);
 assert.match(await page.locator(".step-header p").innerText(), /Check everything before you send it/);
 assert.match(reviewText, /21:00–02:00/);
 assert.match(reviewText, /Headline · Driving/i);
+assert.match(reviewText, /Support · Driving · 128–134/i);
 assert.match(reviewText, /140–150 BPM/);
 assert.doesNotMatch(reviewText, /min preferred/);
 assert.match(reviewText, /Melodic trance for the opening set/);
 assert.match(reviewText, /ACME Events/);
+assert.match(reviewText, /Same as phone · @janebooker/);
+assert.match(reviewText, /How you heard about AAA\s+Instagram/);
 assert.match(reviewText, /\+31 612345678/);
 assert.doesNotMatch(reviewText, /running order|agenda/i);
 assert.equal(await page.getByRole("heading", { name: "Set times", exact: true }).count(), 0);
@@ -732,22 +720,23 @@ assert.deepEqual(await page.locator(".review-header h2").allTextContents(), [
   "Total budget",
   "Contact",
 ]);
-assert.match(reviewText, /WhatsApp\s+\+31612345678/i);
+assert.match(reviewText, /WhatsApp\s+Same as phone · @janebooker/i);
 
 await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
 await page.screenshot({ path: ".impeccable/review/prototype-review-dark.png", fullPage: true });
 await page.getByRole("button", { name: "Event, step 2 of 5" }).click();
-await dateMode.selectOption("tbc");
-await timeMode.selectOption("tbc");
+await eventDate.fill("");
+await eventStart.fill("");
+await eventEnd.fill("");
 
 await addToStage(page, "Stage 2", "C-Systems");
-await (await openTime(stageArtist(page, "Stage 2", "C-Systems")))
-  .getByLabel("Estimated finish")
-  .fill("21:50");
+const csPsyLate = await openTime(stageArtist(page, "Stage 2", "C-Systems"));
+await csPsyLate.getByLabel("Estimated start").fill("20:45");
+await csPsyLate.getByLabel("Set length").selectOption("60");
 await page.getByRole("button", { name: "Review, step 5 of 5" }).click();
 assert.match(
   await page.locator("[data-timing-kind]").innerText(),
-  /C-Systems has 10 minutes between Psy and Main stage/
+  /C-Systems has 15 minutes between Psy and Main stage/
 );
 const unconfirmedEvent = await page
   .locator(".review-section")
@@ -782,19 +771,23 @@ await page.getByRole("heading", { name: "Which artists would you like to book?" 
 assert.equal(new URL(page.url()).hash, "#artists");
 assert.equal(await page.getByRole("checkbox", { checked: true }).count(), 0);
 for (const artist of await page.getByRole("checkbox").all()) await artist.check();
-const another = page.getByRole("button", { name: "Add another recommendation" });
+// R2: one recommendation row with a counter, up to the 12-request limit.
+const another = page.getByRole("button", { name: "One more recommendation" });
+const fewer = page.getByRole("button", { name: "One fewer recommendation" });
+const count = page.locator(".stepper output");
+assert.equal(await fewer.isDisabled(), true, "The counter never goes below one; untick to remove");
 for (let i = 0; i < 4; i++) await another.click();
+assert.equal(await count.textContent(), "5");
 assert.equal(await another.isDisabled(), true);
-assert.equal(await page.getByRole("checkbox", { name: "Recommendation 5" }).isChecked(), true);
-const secondNote = page.getByRole("region", { name: "Recommendation 2" }).getByRole("textbox");
-await secondNote.fill("Opening set");
-const secondChoice = page.getByRole("checkbox", { name: "Recommendation 2", exact: true });
-const secondId = await secondChoice.getAttribute("id");
-await secondChoice.press("Space");
-assert.equal(await page.locator(`#${secondId}`).count(), 0);
-assert.equal(await page.getByRole("checkbox", { checked: true }).count(), 11);
+await fewer.click();
+assert.equal(await count.textContent(), "4");
 await page.getByRole("button", { name: "Undo", exact: true }).click();
-assert.equal(await secondNote.inputValue(), "Opening set");
+assert.equal(await count.textContent(), "5");
+const recommendations = page.getByRole("checkbox", { name: "Ask AAA for recommendations" });
+await recommendations.uncheck();
+assert.equal(await count.count(), 0);
+await page.getByRole("button", { name: "Undo", exact: true }).click();
+assert.equal(await count.textContent(), "5", "Undo restores every recommendation");
 await page.getByRole("checkbox", { name: "C-Systems" }).uncheck();
 assert.equal(await another.isDisabled(), false);
 await page.getByRole("button", { name: "Undo", exact: true }).click();
@@ -807,7 +800,8 @@ await page.getByRole("button", { name: "Continue to event" }).click();
 
 await nameStage(page, 0, "Main", "");
 assert.equal((await stageArtists(page, "Stage 1")).length, 7);
-assert.equal(await page.locator("#stage-plan-body").getByRole("checkbox").count(), 0);
+assert.equal(await page.locator("#stage-plan-body [data-artist]").count(), 0);
+assert.equal(await page.locator("#stage-plan-body [data-b2b-pick]").count(), 0);
 await page.getByRole("button", { name: "Next: budget" }).click();
 await page.getByRole("button", { name: "Back", exact: true }).click();
 assert.equal(await page.locator("#stage-layout-title").innerText(), "Your artists share one stage");
@@ -816,6 +810,344 @@ assert.equal(
   "Main"
 );
 await context.close();
+
+{
+  // 2026-12-14 review round: single-artist set time, select-then-commit, error clearing, Review gaps.
+  const { context, page } = await openPrototype({ width: 1440, height: 1000 }, "dark");
+  await page.goto(`${baseUrl}/?artist=SAGO#event`);
+  assert.equal(await page.locator("#stage-panel-title").textContent(), "Set time");
+  assert.equal(await page.getByRole("button", { name: "Add stage" }).count(), 0);
+  assert.equal(await page.getByLabel("Stage name").count(), 0);
+  await page.locator('[data-bind="event.type"]').selectOption("Festival");
+  assert.equal(await page.locator("#stage-panel-title").textContent(), "Stages");
+  assert.equal(await page.getByRole("button", { name: "Add stage" }).count(), 1);
+  await page.locator('[data-bind="event.type"]').selectOption("Club Night");
+  assert.equal(await page.locator("#stage-panel-title").textContent(), "Set time");
+
+  await page.goto(`${baseUrl}/?stages=shared#event`);
+  const thiago = stageArtist(page, "Stage 1", "Thiago Genez");
+  await moveTo(thiago, "Stage 2");
+  assert.deepEqual(await stageArtists(page, "Stage 2"), ["Thiago Genez"]);
+
+  await page.getByRole("button", { name: "Next: budget" }).click();
+  await page.getByRole("button", { name: "Next: contact" }).click();
+  assert.equal(await page.locator(".required-legend").innerText(), "* Required");
+  assert.doesNotMatch(await page.locator("#workArea").innerText(), /\(optional\)/);
+  // Keyboard submit: focus then moves to the first invalid field and must show a ring.
+  // Wait for the step's own heading focus first, or it can steal focus after Enter.
+  await page.waitForFunction(() => document.activeElement?.matches(".step-header h1"));
+  await page.getByRole("button", { name: "Review enquiry" }).focus();
+  await page.keyboard.press("Enter");
+  const name = page.locator('[data-bind="contact.name"]');
+  await page.waitForFunction(() => document.activeElement?.id === "contact-name");
+  const email = page.locator('[data-bind="contact.email"]');
+  assert.equal(await name.getAttribute("aria-invalid"), "true");
+  assert.equal(await email.getAttribute("aria-invalid"), "true");
+  assert.equal(
+    await name.evaluate((input) => getComputedStyle(input).outlineStyle),
+    "solid",
+    "Keyboard focus on an invalid field stays visible"
+  );
+  await name.fill("Test Promoter");
+  assert.equal(await name.getAttribute("aria-invalid"), null);
+  assert.equal(await page.locator("#contact-name-error").count(), 0);
+  assert.equal(await email.getAttribute("aria-invalid"), "true");
+  await email.fill("promoter@example.org");
+  assert.equal(await page.locator("#contact-email-error").count(), 0);
+
+  await page.getByRole("button", { name: "Review enquiry" }).click();
+  const review = page.locator(".review-stack");
+  assert.match(await review.innerText(), /Not added yet\s+Event · Type · Venue · Location · Ticketing · Other artists/);
+  assert.doesNotMatch(await review.innerText(), /(Event|Venue|Location)\nNot added/);
+  await page.getByRole("button", { name: "Add event details" }).click();
+  await page.getByRole("heading", { name: "Tell us about the event" }).waitFor();
+  await context.close();
+
+  const single = await openPrototype({ width: 1440, height: 1000 }, "dark");
+  await single.page.goto(`${baseUrl}/?artist=SAGO#event`);
+  await single.page.getByRole("button", { name: "Next: budget" }).click();
+  await single.page.getByRole("button", { name: "Next: contact" }).click();
+  await single.page.locator('[data-bind="contact.name"]').fill("Test Promoter");
+  await single.page.locator('[data-bind="contact.email"]').fill("promoter@example.org");
+  await single.page.getByRole("button", { name: "Review enquiry" }).click();
+  assert.doesNotMatch(
+    await single.page.locator(".review-lineup").innerText(),
+    /Stage 1/,
+    "A single unnamed stage is not labelled in Review"
+  );
+  await single.context.close();
+}
+
+{
+  // B2B: artists playing together are one act with one time, merged, split and moved as one.
+  const { context, page } = await openPrototype({ width: 1440, height: 1000 }, "dark");
+  const setTime = async (row, start, end) => {
+    const details = await openTime(row);
+    await details.getByLabel("Estimated start").fill(start);
+    await details.getByLabel("Set length").selectOption(String(minutesBetween(start, end)));
+  };
+  const warnings = page.locator("#timing-stages [data-timing-kind]");
+  await page.goto(`${baseUrl}/?stages=plan#event`);
+  // A B2B needs no set time: the merge icon opens selection with that artist ticked.
+  assert.equal(await page.locator("[data-b2b-pick]").count(), 0);
+  await stageArtist(page, "Stage 1", "C-Systems").locator("[data-action='start-b2b']").click();
+  const make = page.getByRole("button", { name: "Make B2B", exact: true });
+  assert.ok(await stageArtist(page, "Stage 1", "C-Systems").locator("[data-b2b-pick]").isChecked());
+  assert.ok(await make.isDisabled(), "Needs two");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.equal(await page.locator("[data-b2b-pick]").count(), 0, "Cancel closes selection");
+  await makeB2b(page, "Stage 1", ["C-Systems", "Thiago Genez"]);
+  assert.deepEqual(await stageArtists(page, "Stage 1"), ["C-Systems b2b Thiago Genez"]);
+  await page.getByRole("button", { name: /^Split/ }).click();
+  assert.deepEqual(await stageArtists(page, "Stage 1"), ["C-Systems", "Thiago Genez"]);
+  await setTime(stageArtist(page, "Stage 1", "C-Systems"), "22:00", "23:00");
+  await setTime(stageArtist(page, "Stage 1", "Thiago Genez"), "23:00", "00:00");
+  assert.equal(await warnings.count(), 0, "Back-to-back sets on one stage are not a clash");
+  await setTime(stageArtist(page, "Stage 1", "Thiago Genez"), "22:30", "00:00");
+  assert.match(
+    await warnings.innerText(),
+    /C-Systems and Thiago Genez overlap by 30 minutes\.\s*Make it a B2B/
+  );
+  await page.getByRole("button", { name: "Make it a B2B" }).click();
+  assert.deepEqual(await stageArtists(page, "Stage 1"), ["C-Systems b2b Thiago Genez"]);
+  const act = stageArtist(page, "Stage 1", "C-Systems b2b Thiago Genez");
+  assert.match(await act.innerText(), /–23:00/);
+  assert.equal(await warnings.count(), 0);
+  assert.equal(await page.locator("[data-action='start-b2b']").count(), 0, "Nobody to join");
+  // The B2B name stays on one line wherever the row has room for it (maintainer requirement).
+  for (const width of [600, 820, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 1000 });
+    const lines = await act
+      .locator("h4")
+      .evaluate((h) => h.getBoundingClientRect().height / parseFloat(getComputedStyle(h).lineHeight));
+    assert.equal(Math.round(lines), 1, `B2B name wraps at ${width}px`);
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await setTime(act, "22:00", "00:30");
+  assert.match(await act.innerText(), /–00:30/);
+
+  // b2b2b and beyond by ticking more lines.
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Mr B", exact: true }).check();
+  await page.getByRole("checkbox", { name: "SAGO", exact: true }).check();
+  await page.getByRole("checkbox", { name: "FROGR", exact: true }).check();
+  await page.getByRole("checkbox", { name: "Ask AAA for recommendations", exact: true }).check();
+  await page.getByRole("button", { name: "Continue to event" }).click();
+  await makeB2b(page, "Stage 1", ["C-Systems b2b Thiago Genez", "Mr B"]);
+  const trio = stageArtist(page, "Stage 1", "C-Systems b2b Thiago Genez b2b Mr B");
+  assert.match(await trio.innerText(), /–00:30/);
+  await trio.locator("[data-action='start-b2b']").click();
+  // Q41: a recommendation can join a B2B as well.
+  assert.equal(
+    await stageArtist(page, "Stage 1", "Artist recommendation").locator("[data-b2b-pick]").count(),
+    1
+  );
+  assert.ok(await trio.locator("[data-b2b-pick]").isChecked());
+  await stageArtist(page, "Stage 1", "SAGO").locator("[data-b2b-pick]").check();
+  await page.getByRole("button", { name: "Make B2B", exact: true }).click();
+  const four = stageArtist(page, "Stage 1", "C-Systems b2b Thiago Genez b2b Mr B b2b SAGO");
+  assert.equal(await four.count(), 1);
+
+  // Split keeps each artist's time; Undo restores the act.
+  await four.getByRole("button", { name: /^Split/ }).click();
+  assert.deepEqual((await stageArtists(page, "Stage 1")).slice(0, 4), [
+    "C-Systems",
+    "Thiago Genez",
+    "Mr B",
+    "SAGO",
+  ]);
+  assert.match(await stageArtist(page, "Stage 1", "SAGO").innerText(), /–00:30/);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  assert.equal(await four.count(), 1);
+  await four.getByRole("button", { name: /^Split/ }).click();
+  await makeB2b(page, "Stage 1", ["C-Systems", "Thiago Genez"]);
+
+  // The act moves as one, with its time; a member can still play solo elsewhere.
+  await page.getByRole("button", { name: "Add stage" }).click();
+  await addToStage(page, "Stage 2", "FROGR");
+  const duo = stageArtist(page, "Stage 1", "C-Systems b2b Thiago Genez");
+  await moveTo(duo, "Stage 2");
+  assert.ok((await stageArtists(page, "Stage 2")).includes("C-Systems b2b Thiago Genez"));
+  assert.match(
+    await stageArtist(page, "Stage 2", "C-Systems b2b Thiago Genez").innerText(),
+    /–00:30/
+  );
+  await addToStage(page, "Stage 1", "C-Systems");
+  await setTime(stageArtist(page, "Stage 1", "C-Systems"), "23:00", "00:00");
+  assert.match(
+    await page.locator("#timing-1").innerText(),
+    /C-Systems’s sets on Stage 1 and Stage 2 overlap by 60 minutes/
+  );
+
+  // Event hours: a set past closing or before opening is flagged; after midnight is fine.
+  await page.goto("about:blank");
+  await page.goto(`${baseUrl}/?stages=plan#event`);
+  await page.locator('input[data-bind="event.start"]').fill("22:00");
+  await page.locator('input[data-bind="event.end"]').fill("02:00");
+  await setTime(stageArtist(page, "Stage 1", "C-Systems"), "23:00", "01:00");
+  assert.equal(await warnings.count(), 0);
+  await setTime(stageArtist(page, "Stage 1", "Thiago Genez"), "01:30", "03:00");
+  assert.match(
+    await warnings.innerText(),
+    /Thiago Genez plays outside the event hours \(22:00–02:00\)/
+  );
+  await setTime(stageArtist(page, "Stage 1", "Thiago Genez"), "21:00", "22:00");
+  assert.equal(await warnings.filter({ hasText: "Outside event hours" }).count(), 1);
+  await context.close();
+}
+
+{
+  // Q41: two recommendations can play B2B with each other, and the act keeps both notes' slots.
+  const { context, page } = await openPrototype({ width: 1440, height: 1000 }, "dark");
+  await page.goto(baseUrl);
+  await page.getByRole("checkbox", { name: "Ask AAA for recommendations", exact: true }).check();
+  await page.getByRole("button", { name: "One more recommendation" }).click();
+  await page.getByRole("button", { name: "Continue to event" }).click();
+  await makeB2b(page, "Stage 1", ["Recommendation 1", "Recommendation 2"]);
+  assert.deepEqual(await stageArtists(page, "Stage 1"), ["Recommendation 1 b2b Recommendation 2"]);
+  await context.close();
+}
+
+{
+  // Width sweep: every 10 px from 320 to 1920 on every step, not a handful of device sizes.
+  // Fails on page overflow, controls spilling out of their panel, button labels wrapping,
+  // and a B2B or artist name wrapping when its row has room for it.
+  const { context, page } = await openPrototype({ width: 1440, height: 1000 }, "dark");
+  await page.goto(baseUrl);
+  for (const artist of ["C-Systems", "Thiago Genez", "Xijaro & Pitch", "SAGO"])
+    await page.getByRole("checkbox", { name: artist, exact: true }).check();
+  await page.getByRole("checkbox", { name: "Ask AAA for recommendations", exact: true }).check();
+  const steps = {};
+  steps.artists = page.url();
+  await page.getByRole("button", { name: "Continue to event" }).click();
+  await makeB2b(page, "Stage 1", ["C-Systems", "Thiago Genez", "Xijaro & Pitch"]);
+  await page.getByRole("button", { name: "Add stage" }).click();
+  await addToStage(page, "Stage 2", "SAGO");
+  const problems = [];
+  const sweep = async (label) => {
+    for (let width = 320; width <= 1920; width += 10) {
+      await page.setViewportSize({ width, height: 900 });
+      const found = await page.evaluate(() => {
+        const issues = [];
+        if (document.documentElement.scrollWidth > innerWidth) issues.push("page scrolls sideways");
+        // Count text lines only (icons sit at a different top), merging tops within 6 px.
+        const lines = (element) => {
+          const tops = [];
+          const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+          while (walker.nextNode()) {
+            if (!walker.currentNode.textContent.trim()) continue;
+            const range = document.createRange();
+            range.selectNodeContents(walker.currentNode);
+            for (const rect of range.getClientRects()) if (rect.width) tops.push(rect.top);
+          }
+          tops.sort((a, b) => a - b);
+          return tops.filter((top, index) => index === 0 || top - tops[index - 1] > 6).length;
+        };
+        for (const button of document.querySelectorAll("#workArea button, .step-navigation a")) {
+          if (button.offsetParent && lines(button) > 1) issues.push(`button wraps: "${button.textContent.trim()}"`);
+        }
+        for (const control of document.querySelectorAll("#workArea :is(button, select, input)")) {
+          const panel = control.closest(".panel, .stage-card, .review-section");
+          if (!panel || !control.offsetParent) continue;
+          const a = control.getBoundingClientRect();
+          const b = panel.getBoundingClientRect();
+          if (a.left < b.left - 1 || a.right > b.right + 1) issues.push(`spills out: ${control.outerHTML.slice(0, 60)}`);
+        }
+        // Alignment: same-kind time fields line up across rows, labels sit over their fields,
+        // and each row's start and length share a top edge.
+        const left = (element) => Math.round(element.getBoundingClientRect().left);
+        const top = (element) => Math.round(element.getBoundingClientRect().top);
+        for (const card of document.querySelectorAll(".stage-card")) {
+          for (const kind of ["start", "length"]) {
+            const fields = [...card.querySelectorAll(`[data-set-time="${kind}"]`)];
+            if (new Set(fields.map(left)).size > 1) issues.push(`${kind} fields not aligned across rows`);
+          }
+          for (const label of card.querySelectorAll(".time-input")) {
+            const field = label.querySelector("input, select");
+            if (left(label.querySelector("span")) !== left(field)) issues.push("time label not aligned with its field");
+          }
+          // Above the phone layout, the summary text and any open Set details start under the name.
+          const textLeft = (element) => {
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            return Math.round(range.getClientRects()[0]?.left ?? -1);
+          };
+          if (innerWidth > 600)
+            for (const row of card.querySelectorAll(".stage-artist")) {
+              const name = left(row.querySelector("h4"));
+              if (Math.abs(name - textLeft(row.querySelector("[data-set-summary]"))) > 1)
+                issues.push("summary not under the name");
+              const start = row.querySelector('[data-set-time="start"]');
+              if (start && Math.abs(name - left(start)) > 1) issues.push("Set details not under the name");
+            }
+          for (const times of card.querySelectorAll(".set-times")) {
+            const start = times.querySelector('[data-set-time="start"]');
+            const length = times.querySelector('[data-set-time="length"]');
+            if (top(start) !== top(length)) issues.push("start and length on different lines");
+          }
+        }
+        for (const part of document.querySelectorAll(".name-part, .summary-part"))
+          if (lines(part) > 1) issues.push(`text split mid-name: "${part.textContent}"`);
+        for (const controls of document.querySelectorAll(".set-controls")) {
+          const tops = [...controls.children].map((child) => Math.round(child.getBoundingClientRect().top));
+          if (new Set(tops).size > 1) issues.push(`row buttons split across lines: ${controls.getAttribute("aria-label")}`);
+        }
+        for (const name of document.querySelectorAll(".stage-artist h4")) {
+          const heading = name.closest(".set-artist-heading");
+          const row = name.closest(".stage-artist");
+          // Room = row width minus portraits and gaps; if the name fits there it must not wrap.
+          const controls = row.querySelector(".set-controls");
+          const sameLine = controls && Math.abs(controls.getBoundingClientRect().top - row.getBoundingClientRect().top) < 20;
+          const room =
+            row.clientWidth -
+            (name.getBoundingClientRect().left - row.getBoundingClientRect().left) -
+            16 -
+            (sameLine ? controls.getBoundingClientRect().width + 12 : 0);
+          const natural = (() => {
+            const probe = name.cloneNode(true);
+            probe.style.cssText = "position:absolute;visibility:hidden;white-space:nowrap;width:auto";
+            heading.append(probe);
+            const width = probe.getBoundingClientRect().width;
+            probe.remove();
+            return width;
+          })();
+          if (natural <= room && lines(name) > 1) issues.push(`name wraps with room: "${name.textContent}"`);
+        }
+        return issues;
+      });
+      for (const issue of found) problems.push(`${label} @ ${width}px: ${issue}`);
+    }
+  };
+  await stageArtist(page, "Stage 1", "SAGO").locator("[data-action='open-details']").click();
+  await stageArtist(page, "Stage 1", "SAGO").locator('[data-set-field="band"]').selectOption("custom");
+  await sweep("Event");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await stageArtist(page, "Stage 1", "SAGO").locator("[data-action='start-b2b']").click().catch(() => {});
+  await sweep("Event while selecting a B2B");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click().catch(() => {});
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("button", { name: "Next: budget" }).click();
+  await sweep("Budget");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("button", { name: "Next: contact" }).click();
+  await page.getByRole("button", { name: "Review enquiry" }).click();
+  await sweep("Contact with errors");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('[data-bind="contact.name"]').fill("Test Promoter");
+  await page.locator('[data-bind="contact.email"]').fill("promoter@example.org");
+  await page.getByRole("button", { name: "Review enquiry" }).click();
+  await sweep("Review");
+  await page.goto(steps.artists);
+  await sweep("Artists");
+  const unique = [...new Set(problems.map((problem) => problem.replace(/ @ \d+px/, "")))];
+  assert.equal(problems.length, 0, `Width sweep found ${problems.length} problems:\n${unique
+    .map((problem) => {
+      const widths = problems.filter((item) => item.replace(/ @ \d+px/, "") === problem).map((item) => item.match(/@ (\d+)px/)[1]);
+      return `${problem} (${widths[0]}–${widths.at(-1)}px, ${widths.length} widths)`;
+    })
+    .join("\n")}`);
+  await context.close();
+}
 
 await browser.close();
 

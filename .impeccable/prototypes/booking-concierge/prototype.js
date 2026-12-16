@@ -26,22 +26,80 @@ const BPM_MIN = 100;
 const BPM_MAX = 180;
 const BPM_STEP = 5;
 
+// `b2b` groups sets on the same stage that the artists play together as one act.
 const newSet = (stageId = null) => ({
   id: stageId ?? 0,
   stageId,
   selected: false,
   start: "",
+  length: "",
   end: "",
+  role: "",
+  energy: "Any",
+  band: "",
+  bpmMin: "",
+  bpmMax: "",
+  b2b: null,
 });
+
+// Everything a set carries besides its stage: copied together when sets move, merge or split.
+const DETAIL_KEYS = ["start", "length", "end", "role", "energy", "band", "bpmMin", "bpmMax"];
+const EMPTY_DETAILS = { start: "", length: "", end: "", role: "", energy: "Any", band: "", bpmMin: "", bpmMax: "" };
+
+function detailsOf(set) {
+  return Object.fromEntries(DETAIL_KEYS.map((key) => [key, set[key]]));
+}
+
+function hasDetails(set) {
+  return DETAIL_KEYS.some((key) => set[key] !== EMPTY_DETAILS[key]);
+}
+
+// Tempo bands sized to the roster's sound (provisional, pending the maintainer's review).
+const TEMPO_BANDS = [
+  ["warm", "Warm", 120, 128],
+  ["driving", "Driving", 128, 134],
+  ["uplifting", "Uplifting", 134, 140],
+  ["hard", "Hard", 140, 150],
+  ["fast", "Fast", 150, null],
+];
+
+function tempoLabel(set) {
+  const band = TEMPO_BANDS.find(([id]) => id === set.band);
+  if (band) return `${band[1]} · ${band[2]}${band[3] ? `–${band[3]}` : "+"}`;
+  if (set.band !== "custom") return "";
+  if (set.bpmMin && set.bpmMax)
+    return set.bpmMin === set.bpmMax ? `${set.bpmMin} BPM` : `${set.bpmMin}–${set.bpmMax} BPM`;
+  if (set.bpmMin) return `From ${set.bpmMin} BPM`;
+  if (set.bpmMax) return `Up to ${set.bpmMax} BPM`;
+  return "";
+}
+
+// Set lengths in minutes, matching the booking Worker's 15-minute duration steps.
+const SET_LENGTHS = Array.from({ length: 21 }, (_, index) => 60 + index * 15);
+
+function lengthLabel(minutes) {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours}h ${rest}m` : `${hours}h`;
+}
+
+function endFrom(start, length) {
+  if (!start || !length) return "";
+  const [hours, minutes] = start.split(":").map(Number);
+  const total = (hours * 60 + minutes + Number(length)) % (24 * 60);
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
+// Times are stored as start + length; the finish is always derived from them.
+function setTime(set, start, length) {
+  Object.assign(set, { start, length: String(length || ""), end: endFrom(start, length) });
+  return set;
+}
 
 const newRequest = (id, artist = "") => ({
   id,
   mode: artist ? "known" : "help",
   artist,
-  role: "",
-  energy: "Any",
-  bpmMin: "",
-  bpmMax: "",
   sound: "",
   sets: [newSet(), { ...newSet(1), selected: true }],
 });
@@ -51,21 +109,26 @@ const initialState = (artist) => ({
   furthestStep: 0,
   lastRemoval: null,
   removedStage: null,
+  splitB2b: null,
+  moveMenu: null,
+  detailsOpen: null,
+  b2bPick: { stageId: null, leads: [] },
+  nextB2b: 1,
   setEditor: null,
   nextSlotId: artist ? 2 : 1,
   slots: artist ? [newRequest(1, artist)] : [],
   event: {
-    dateMode: "tbc",
     date: "",
-    timeMode: "tbc",
     name: "",
     type: "",
     venue: "",
-    stages: [{ id: 1, name: "", audience: "" }],
+    stages: [{ id: 1, label: "Stage 1", name: "", audience: "" }],
     stageCount: 1,
+    stagesCreated: 1,
     country: "",
     city: "",
     ticketing: "",
+    lineup: "",
     start: "",
     end: "",
   },
@@ -79,8 +142,10 @@ const initialState = (artist) => ({
     company: "",
     phoneCode: "",
     phone: "",
-    whatsappMode: "none",
+    whatsappSame: false,
+    whatsappOtherOpen: false,
     whatsapp: "",
+    hearAbout: "",
     message: "",
   },
   error: "",
@@ -104,8 +169,8 @@ if (stageDemo) {
   state.nextSlotId = 3;
 }
 if (stagePreview === "move") {
-  setForStage(state.slots[0], 1).start = "22:00";
-  setForStage(state.slots[1], 1).start = "23:00";
+  setTime(setForStage(state.slots[0], 1), "22:00", "");
+  setTime(setForStage(state.slots[1], 1), "23:00", "");
 } else if (stagePreview === "shared") {
   setStageCount(2);
   state.event.stages[0].name = "Main";
@@ -113,19 +178,19 @@ if (stagePreview === "move") {
   setStageCount(previewCount);
 } else if (stageDemo && stagePreview !== "plan") {
   state.event.stages = [
-    { id: 1, name: "Main Stage", audience: "2,000" },
-    { id: 2, name: "Psy", audience: "300" },
+    { id: 1, label: "Stage 1", name: "Main Stage", audience: "2,000" },
+    { id: 2, label: "Stage 2", name: "Psy", audience: "300" },
   ];
-  Object.assign(setForStage(state.slots[0], 1), { start: "22:00", end: "23:00" });
+  setTime(setForStage(state.slots[0], 1), "22:00", 60);
   setForStage(state.slots[1], 1).selected = false;
   if (stagePreview === "three") {
-    state.event.stages.push({ id: 3, name: "Club", audience: "500" });
-    state.slots[0].sets.push({ ...newSet(2), selected: true, start: "00:00", end: "01:00" });
-    state.slots[1].sets.push({ ...newSet(3), selected: true, start: "23:00", end: "00:00" });
+    state.event.stages.push({ id: 3, label: "Stage 3", name: "Club", audience: "500" });
+    state.slots[0].sets.push(setTime({ ...newSet(2), selected: true }, "00:00", 60));
+    state.slots[1].sets.push(setTime({ ...newSet(3), selected: true }, "23:00", 60));
   } else {
     state.slots[1].sets.push({ ...newSet(2), selected: true });
   }
-  state.event.stageCount = state.event.stages.length;
+  state.event.stageCount = state.event.stagesCreated = state.event.stages.length;
 }
 
 const progress = document.querySelector("#progress");
@@ -146,15 +211,6 @@ function option(value, label, selectedValue) {
   return `<option value="${escapeHtml(value)}"${value === selectedValue ? " selected" : ""}>${escapeHtml(label)}</option>`;
 }
 
-function renderBpmSelect(slot, key, label) {
-  const values = [];
-  for (let bpm = BPM_MIN; bpm <= BPM_MAX; bpm += BPM_STEP) values.push(String(bpm));
-  return `<label class="field"><span class="field-label">${label}</span>
-      <select class="select" data-slot-bind="${key}" data-slot-id="${slot.id}">
-        ${option("", "Any", slot[key])}${values.map((bpm) => option(bpm, `${bpm} BPM`, slot[key])).join("")}
-      </select></label>`;
-}
-
 function announce(message) {
   liveRegion.textContent = "";
   window.setTimeout(() => {
@@ -167,23 +223,6 @@ function queueFocus(selector) {
     document.querySelector(selector)?.focus({ preventScroll: true });
   });
 }
-
-// A focused note can be inside the viewport and still be behind the sticky Continue bar.
-function revealSoundNote() {
-  const note = document.activeElement;
-  if (!note?.matches('textarea[data-slot-bind="sound"]')) return;
-  const viewport = window.visualViewport;
-  const visibleBottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
-  const dockTop = workArea.querySelector(".quote-continue").getBoundingClientRect().top;
-  const overlap = note.getBoundingClientRect().bottom + 8 - Math.min(visibleBottom, dockTop);
-  if (overlap > 0) window.scrollBy({ top: overlap, behavior: "instant" });
-}
-
-workArea.addEventListener("focusin", (event) => {
-  if (event.target.matches('textarea[data-slot-bind="sound"]'))
-    window.requestAnimationFrame(revealSoundNote);
-});
-window.visualViewport?.addEventListener("resize", revealSoundNote);
 
 function stableControlSelector(target) {
   const attributes = ["data-bind", "data-slot-bind", "data-slot-id", "name"];
@@ -219,15 +258,6 @@ function slotName(slot) {
     ? `Recommendation ${suggestions.indexOf(slot) + 1}`
     : "Artist recommendation";
 }
-function bpmLabel(slot) {
-  if (slot.bpmMin && slot.bpmMax) {
-    return slot.bpmMin === slot.bpmMax ? `${slot.bpmMin} BPM` : `${slot.bpmMin}–${slot.bpmMax} BPM`;
-  }
-  if (slot.bpmMin) return `From ${slot.bpmMin} BPM`;
-  if (slot.bpmMax) return `Up to ${slot.bpmMax} BPM`;
-  return "Any BPM";
-}
-
 function renderProgress() {
   progress.classList.toggle("first-visit", state.step === 0 && state.furthestStep === 0);
   progress.innerHTML = STEPS.map(
@@ -264,33 +294,6 @@ function renderError() {
     : "";
 }
 
-function renderPreferenceFields(slot) {
-  return `
-    <label class="field">
-      <span class="field-label">Lineup role</span>
-      <select class="select" data-slot-bind="role" data-slot-id="${slot.id}">
-        ${["", "Opening", "Support", "Headline", "Closing"].map((value) => option(value, value || "Any role", slot.role)).join("")}
-      </select>
-    </label>
-    <label class="field">
-      <span class="field-label">Style</span>
-      <select class="select" data-slot-bind="energy" data-slot-id="${slot.id}">
-        ${["Any", "Warm-up", "Driving", "Uplifting", "Peak-time", "Deep / progressive"].map((value) => option(value, value, slot.energy)).join("")}
-      </select>
-    </label>
-    ${renderBpmSelect(slot, "bpmMin", "BPM from")}
-    ${renderBpmSelect(slot, "bpmMax", "BPM to")}`;
-}
-
-// A shared name makes the native disclosures an exclusive accordion: one panel open at a time.
-function renderPreferences(slot) {
-  return `
-    <details class="request-preferences" id="prefs-${slot.id}" name="artist-preferences">
-      <summary>Set preferences<span class="preference-value" data-summary="${slot.id}">${escapeHtml(setSummary(slot))}</span></summary>
-      <div class="editor-fields">${renderPreferenceFields(slot)}</div>
-    </details>`;
-}
-
 function renderRosterArtist(artist, index) {
   const slot = state.slots.find((item) => item.artist === artist.name);
   const name = escapeHtml(artist.name);
@@ -301,33 +304,27 @@ function renderRosterArtist(artist, index) {
       <input type="checkbox" id="artist-${index}" data-artist="${name}" aria-labelledby="artist-name-${index}" aria-describedby="genre-${index}"
         ${slot ? `checked data-slot-id="${slot.id}"` : state.slots.length >= MAX_REQUESTS ? "disabled" : ""} />
     </label>
-    ${slot ? renderPreferences(slot) : ""}
   </li>`;
 }
 
-function renderRecommendation(slot) {
-  return `<section class="suggestion" aria-label="${escapeHtml(slotName(slot))}">
-    <label class="field">
-      <span class="field-label">What sound do you have in mind?</span>
-      <textarea class="textarea" data-slot-bind="sound" data-slot-id="${slot.id}" maxlength="1000" rows="2">${escapeHtml(slot.sound)}</textarea>
-    </label>
-    ${renderPreferences(slot)}
-  </section>`;
-}
-
-function renderRecommendationChoice(slot, index, choices) {
-  const id = `recommendation-${slot?.id ?? "new"}`;
-  const label = choices.length === 1 ? "Ask AAA for a recommendation" : slotName(slot);
-  const limit = state.slots.length >= MAX_REQUESTS;
-  return `<li class="roster-row${slot ? " selected" : ""}">
-    <label class="roster-choice" for="${id}">
+// R2: one "Ask AAA" row; a counter sets how many artists AAA should suggest.
+function renderRecommendationChoice() {
+  const count = state.slots.filter((slot) => slot.mode === "help").length;
+  const full = state.slots.length >= MAX_REQUESTS;
+  const stepper = count
+    ? `<div class="recommend-count" role="group" aria-labelledby="recommend-count-label">
+        <span id="recommend-count-label">How many artists should we suggest?</span>
+        <span class="stepper">${iconButton("recommend-fewer", "", ICON.minus, count === 1 ? " disabled" : "", "One fewer recommendation")}<output aria-live="polite">${count}</output>${iconButton("recommend", "", ICON.plus, full ? " disabled" : "", "One more recommendation")}</span>
+      </div>`
+    : "";
+  return `<li class="roster-row${count ? " selected" : ""}">
+    <label class="roster-choice" for="recommendation">
       <span class="recommendation-art" aria-hidden="true">?</span>
-      <span class="artist-copy"><strong>${escapeHtml(label)}</strong></span>
-      <input type="checkbox" id="${id}" data-artist="" ${slot ? `checked data-slot-id="${slot.id}"` : limit ? "disabled" : ""} />
+      <span class="artist-copy"><strong>Ask AAA for recommendations</strong></span>
+      <input type="checkbox" id="recommendation" data-artist=""${count ? " checked" : full ? " disabled" : ""} />
     </label>
-    ${slot ? renderRecommendation(slot) : ""}
-    ${slot && index === choices.length - 1 ? `<button class="add-recommendation" type="button" data-action="recommend"${limit ? " disabled" : ""}>Add another recommendation</button>` : ""}
-    ${limit && index === choices.length - 1 ? '<p class="selection-limit">You can include up to 12 requests in one quote.</p>' : ""}
+    ${stepper}
+    ${full ? '<p class="selection-limit">You can include up to 12 requests in one quote.</p>' : ""}
   </li>`;
 }
 
@@ -357,24 +354,22 @@ function addRequest(artist) {
   state.slots.push(slot);
   state.error = "";
   state.lastRemoval = null;
-  refreshArtists(artistControl(slot));
+  refreshArtists(artist ? artistControl(slot) : document.activeElement?.matches('[data-action="recommend"]') ? '[data-action="recommend"]' : "#recommendation");
   announce(`${slotName(slot)} added to your quote.`);
 }
 
-function removeRequest(slot) {
-  const name = slotName(slot);
-  const index = state.slots.indexOf(slot);
-  state.lastRemoval = {
-    slot,
-    index,
-    name,
-    furthestStep: state.furthestStep,
-  };
-  state.slots.splice(index, 1);
+function removeRequests(slots, name, focus) {
+  const items = slots.map((slot) => ({ slot, index: state.slots.indexOf(slot) }));
+  state.lastRemoval = { items, name, furthestStep: state.furthestStep };
+  state.slots = state.slots.filter((slot) => !slots.includes(slot));
   if (!state.slots.length) state.furthestStep = 0;
   state.error = "";
-  refreshArtists(`input[data-artist="${CSS.escape(slot.artist)}"]`);
+  refreshArtists(focus);
   announce(`${name} removed. You can undo this change.`);
+}
+
+function removeRequest(slot) {
+  removeRequests([slot], slotName(slot), `input[data-artist="${CSS.escape(slot.artist)}"]`);
 }
 function renderActionDock(nextLabel, { final = false } = {}) {
   return `
@@ -387,7 +382,6 @@ function renderActionDock(nextLabel, { final = false } = {}) {
 }
 
 function renderArtistsStep() {
-  const suggestions = state.slots.filter((slot) => slot.mode === "help");
   const count = state.slots.length;
   return `
     <div class="quote-step">
@@ -397,7 +391,7 @@ function renderArtistsStep() {
       </div>
       <ul class="artist-roster" aria-labelledby="step-title">
         ${ROSTER.map(renderRosterArtist).join("")}
-        ${(suggestions.length ? suggestions : [null]).map(renderRecommendationChoice).join("")}
+        ${renderRecommendationChoice()}
       </ul>
       ${
         count || state.lastRemoval
@@ -413,9 +407,9 @@ function renderArtistsStep() {
       }
     </div>`;
 }
+// D3: an empty field means "not confirmed yet".
 function formatEventDate() {
-  if (state.event.dateMode === "tbc") return "TBC";
-  if (!state.event.date) return "—";
+  if (!state.event.date) return "TBC";
   const date = new Date(`${state.event.date}T00:00:00`);
   return Number.isNaN(date.valueOf())
     ? state.event.date
@@ -425,50 +419,31 @@ function formatEventDate() {
 }
 
 function formatEventHours() {
-  if (state.event.timeMode === "tbc") return "TBC";
   if (state.event.start && state.event.end) return `${state.event.start}–${state.event.end}`;
   if (state.event.start) return `From ${state.event.start}`;
   if (state.event.end) return `Until ${state.event.end}`;
-  return "Not added";
+  return "TBC";
 }
 
 function eventProblem() {
-  const event = state.event;
-  if (event.dateMode === "confirmed" && !event.date)
-    return { field: "date", message: "Enter the date or choose Not confirmed yet." };
-  if (event.timeMode === "confirmed" && !event.start)
-    return { field: "start", message: "Enter a start time or choose Not confirmed yet." };
-  if (event.timeMode === "confirmed" && !event.end)
-    return { field: "end", message: "Enter an end time or choose Not confirmed yet." };
   const empty = unusedStages()[0];
   if (empty)
     return {
       field: "stage",
-      message: `${stageName(empty, empty.id - 1)} has no AAA artist. Add one or remove the stage.`,
+      message: `${stageName(empty)} has no AAA artist. Add one or remove the stage.`,
     };
   return null;
 }
 
-function scheduleInput(field, label, type, problem) {
-  const invalid = problem?.field === field;
+function scheduleInput(field, label, type) {
   const id = `event-${field}`;
-  return `<div class="field">
-    <label class="field-label" for="${id}">${label} *</label>
-    <input class="input" type="${type}" id="${id}" name="${field}" data-bind="event.${field}" value="${escapeHtml(state.event[field])}" required${invalid ? ` aria-invalid="true" aria-describedby="${id}-error"` : ""} />
-    ${invalid ? `<span class="field-error" id="${id}-error">${escapeHtml(problem.message)}</span>` : ""}
-  </div>`;
+  return `<label class="field schedule-${field}" for="${id}"><span class="field-label">${label}</span>
+    <input class="input" type="${type}" id="${id}" name="${field}" data-bind="event.${field}" value="${escapeHtml(state.event[field])}" /></label>`;
 }
 
-function scheduleMode(field, label, confirmedLabel) {
-  const selected = state.event[field];
-  return `<label class="schedule-row"><span>${label}</span>
-    <select class="select" name="${field}" data-bind="event.${field}">
-      ${option("tbc", "Not confirmed yet", selected)}${option("confirmed", confirmedLabel, selected)}
-    </select></label>`;
-}
-
-function stageName(stage, index) {
-  return stage.name.trim() || `Stage ${index + 1}`;
+// Unnamed stages keep the label they were created with, so removing one never renames another.
+function stageName(stage) {
+  return stage.name.trim() || stage.label;
 }
 
 function plannedStages() {
@@ -477,7 +452,7 @@ function plannedStages() {
 
 function nameForSet(set) {
   const stage = state.event.stages[set.stageId - 1];
-  return stage ? stageName(stage, stage.id - 1) : "";
+  return stage ? stageName(stage) : "";
 }
 
 function setForStage(slot, stageId) {
@@ -501,8 +476,8 @@ function estimatedTime(time) {
     const nextDay = time.end < time.start ? " (+1 day)" : "";
     return `${time.start}–${time.end}${nextDay}`;
   }
-  if (time?.start) return time.start;
-  if (time?.end) return `until ${time.end}`;
+  if (time?.start) return `from ${time.start}`;
+  if (time?.length) return `${lengthLabel(Number(time.length))} set`;
   return "";
 }
 
@@ -600,6 +575,80 @@ function renderTimingWarnings(slot) {
     .join("")}<small>Based on sets taking place on the same night.</small></div>`;
 }
 
+function eventWindow() {
+  const { start, end } = state.event;
+  if (!start || !end) return null;
+  const open = clockMinutes(start);
+  const close = clockMinutes(end);
+  return { open, close: close <= open ? close + MINUTES_PER_DAY : close };
+}
+
+// Times before the opening belong to the early hours after midnight.
+function outsideEventHours(set, window) {
+  const after = (value) => {
+    const minutes = clockMinutes(value);
+    return minutes === null ? null : minutes < window.open ? minutes + MINUTES_PER_DAY : minutes;
+  };
+  const start = after(set.start);
+  let end = after(set.end);
+  if (start !== null && end !== null && end <= start) end += MINUTES_PER_DAY;
+  return [start, end].some((point) => point !== null && point > window.close);
+}
+
+function stageWarnings() {
+  const window = eventWindow();
+  return plannedStages().flatMap((stage) => {
+    const acts = stageActs(stage.id).filter(([[, set]]) => estimatedTime(set));
+    // A single unnamed stage needs no label, as in Review.
+    const where =
+      state.event.stageCount > 1 || stage.name.trim() ? ` on ${stageName(stage)}` : "";
+    const clashes = acts.flatMap((first, index) =>
+      acts.slice(index + 1).flatMap((second) => {
+        const overlap = overlapMinutes(stageTiming(first[0][1], 0), stageTiming(second[0][1], 0));
+        if (!overlap) return [];
+        const duration = overlap.minutes === null ? "" : ` by ${minutesLabel(overlap.minutes)}`;
+        return [
+          {
+            kind: "stage-overlap",
+            title: "Overlapping sets",
+            text: `${actName(first)} and ${actName(second)} overlap${where}${duration}.`,
+            join: canJoin(first, second) ? [stage.id, first[0][0].id, second[0][0].id] : null,
+          },
+        ];
+      })
+    );
+    const outside = window
+      ? acts
+          .filter(([[, set]]) => outsideEventHours(set, window))
+          .map((act) => ({
+            kind: "event-hours",
+            title: "Outside event hours",
+            text: `${actName(act)}${where} plays outside the event hours (${state.event.start}–${state.event.end}).`,
+          }))
+      : [];
+    return [...clashes, ...outside];
+  });
+}
+
+function renderStageWarnings() {
+  const warnings = stageWarnings();
+  if (!warnings.length) return "";
+  return `<div class="timing-notice">${warnings
+    .map(
+      ({ kind, title, text, join }) =>
+        `<p data-timing-kind="${kind}"><strong>${title}</strong> ${escapeHtml(text)}${join ? ` <button type="button" class="undo-button" data-action="join-b2b" data-join="${join.join(",")}">Make it a B2B</button>` : ""}</p>`
+    )
+    .join("")}</div>`;
+}
+
+function refreshStageWarnings() {
+  const region = document.getElementById("timing-stages");
+  if (!region) return;
+  const template = document.createElement("template");
+  template.innerHTML = renderStageWarnings();
+  if (region.innerHTML !== template.innerHTML) region.replaceChildren(template.content);
+}
+
 function refreshTimingWarnings(slot) {
   const region = document.getElementById(`timing-${slot.id}`);
   if (!region) return;
@@ -608,21 +657,106 @@ function refreshTimingWarnings(slot) {
   if (region.textContent !== template.content.textContent) region.replaceChildren(template.content);
 }
 
-function renderTimeControl(slot, set) {
+const ICON = {
+  clock:
+    '<svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>',
+  move: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 5h11m-3-3 3 3-3 3M14 11H3m3-3-3 3 3 3"/></svg>',
+  split:
+    '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 14V8L3 3m5 5 5-5M3 6V3h3m4 0h3v3"/></svg>',
+  sliders:
+    '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4h7m3 0h2M2 8h2m3 0h7M2 12h9"/><circle cx="10.5" cy="4" r="1.5"/><circle cx="5.5" cy="8" r="1.5"/><circle cx="12.5" cy="12" r="1.5"/></svg>',
+  plus: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 2v12M2 8h12"/></svg>',
+  minus: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 8h12"/></svg>',
+  merge:
+    '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 2l5 5v7M13 2 8 7M5 11l3 3 3-3"/></svg>',
+  remove:
+    '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m4 4 8 8M12 4l-8 8"/></svg>',
+  trash:
+    '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4h10M6 4V2.5h4V4M4.5 4l.7 9.5h5.6l.7-9.5"/></svg>',
+};
+
+// Square icon button: a short tooltip on hover and focus, and a full accessible name.
+function iconButton(action, tip, icon, extra = "", label = tip) {
+  return `<button type="button" class="icon-button${action.startsWith("remove") ? " icon-danger" : ""}" data-action="${action}" aria-label="${label}"${tip ? ` data-tip="${tip}"` : ""}${extra}>${icon}</button>`;
+}
+
+function timeSummary(set) {
+  if (set.start && set.end) return `${set.start}–${set.end}${set.end < set.start ? " (+1 day)" : ""}`;
+  if (set.start) return `from ${set.start}`;
+  if (set.length) return `${lengthLabel(Number(set.length))} set`;
+  return "";
+}
+
+// One line under the name: time, role, style, tempo, and a recommendation's note.
+function setSummaryParts(slot, set) {
+  return [
+    timeSummary(set),
+    set.role,
+    set.energy === "Any" ? "" : set.energy,
+    tempoLabel(set),
+    slot.mode === "help" && slot.sound.trim() ? `“${slot.sound.trim()}”` : "",
+  ].filter(Boolean);
+}
+
+function renderSetSummary(slot, set) {
+  const parts = setSummaryParts(slot, set);
+  const html = parts.length
+    ? parts.map((part) => `<span class="summary-part">${escapeHtml(part)}</span>`).join(" · ")
+    : "No set details yet";
+  return `<p class="set-summary${parts.length ? "" : " is-empty"}" data-set-summary>${html}</p>`;
+}
+
+function detailSelect(slot, set, key, label, choices) {
+  const id = `set-${slot.id}-${set.id}-${key}`;
+  return `<label class="time-input"><span>${label}</span><select class="select" id="${id}" data-set-field="${key}">${choices
+    .map(([value, text]) => option(value, text, set[key]))
+    .join("")}</select></label>`;
+}
+
+// S1: the set's time and sound open together under the row; one row open at a time.
+function renderSetDetails(slot, set, act) {
+  const bpm = Array.from({ length: (BPM_MAX - BPM_MIN) / BPM_STEP + 1 }, (_, i) => String(BPM_MIN + i * BPM_STEP));
+  const custom =
+    set.band === "custom"
+      ? detailSelect(slot, set, "bpmMin", "BPM from", [["", "Any"], ...bpm.map((v) => [v, v])]) +
+        detailSelect(slot, set, "bpmMax", "BPM to", [
+          ["", "Any"],
+          ...bpm.filter((v) => !set.bpmMin || Number(v) >= Number(set.bpmMin)).map((v) => [v, v]),
+        ])
+      : "";
+  const note =
+    slot.mode === "help"
+      ? `<label class="time-input detail-note"><span>What sound do you have in mind?</span><textarea class="textarea" data-set-field="sound" maxlength="1000" rows="2">${escapeHtml(slot.sound)}</textarea></label>`
+      : "";
+  return `<div class="set-details" id="details-${slot.id}-${set.id}">
+    <p class="detail-group">Time</p>${renderTimeInputs(slot, set)}
+    <p class="detail-group">Sound</p>
+    <div class="detail-fields">
+      ${detailSelect(slot, set, "role", "Role", [["", "Any"], ...["Opening", "Support", "Headline", "Closing"].map((v) => [v, v])])}
+      ${detailSelect(slot, set, "energy", "Style", ["Any", "Warm-up", "Driving", "Uplifting", "Peak-time", "Deep / progressive"].map((v) => [v, v]))}
+      ${detailSelect(slot, set, "band", "Tempo", [["", "Any tempo"], ...TEMPO_BANDS.map(([id, name, low, high]) => [id, `${name} · ${low}${high ? `–${high}` : "+"}`]), ["custom", "Custom range…"]])}
+      ${custom}
+    </div>
+    ${note}
+    <div class="detail-actions"><button type="button" class="button button-primary" data-action="close-details" aria-label="Done with ${escapeHtml(actName(act))}">Done</button></div>
+  </div>`;
+}
+
+function endsLabel(set) {
+  if (!set.end) return "";
+  return `ends ${set.end}${set.end < set.start ? " (+1 day)" : ""}`;
+}
+
+// T2: a native start time and a native list of set lengths; the finish is shown, not typed.
+function renderTimeInputs(slot, set) {
   const id = `set-${slot.id}-${set.id}`;
-  const open = state.setEditor?.slotId === slot.id && state.setEditor?.setId === set.id;
-  const estimate = estimatedTime(set);
-  const context = state.event.stageCount > 1 ? ` stage-title-${set.stageId}` : "";
-  return `<button type="button" class="undo-button set-time" id="${id}-time" data-action="edit-time" data-kind="time" aria-describedby="set-artist-${slot.id}-${set.id}${context}" aria-expanded="${open}" aria-controls="${id}-fields"><span data-time-value>${escapeHtml(estimate || "Estimated time")}</span></button>
-    <div class="set-editor" id="${id}-fields"${open ? "" : " hidden"}>
-      ${
-        open
-          ? `<div class="set-fields">
-      <label class="field"><span class="field-label">Estimated start</span><input class="input" type="time" data-set-time="start" value="${escapeHtml(set.start)}" /></label>
-      <label class="field"><span class="field-label">Estimated finish</span><input class="input" type="time" data-set-time="end" value="${escapeHtml(set.end)}" /></label>
-      </div>`
-          : ""
-      }</div>`;
+  const lengths = SET_LENGTHS.map((minutes) =>
+    option(String(minutes), lengthLabel(minutes), set.length)
+  ).join("");
+  return `<div class="set-times" role="group" aria-labelledby="set-artist-${slot.id}-${set.id}">
+    <label class="time-input"><span>Start</span><input class="input" type="time" id="${id}-start" data-set-time="start" aria-label="Estimated start" value="${escapeHtml(set.start)}" /></label>
+    <label class="time-input"><span>Length</span><select class="select" id="${id}-length" data-set-time="length" aria-label="Set length">${option("", "Not sure", set.length)}${lengths}</select></label>
+    <span class="set-ends" data-set-ends>${escapeHtml(endsLabel(set))}</span></div>`;
 }
 
 function artistPortrait(slot) {
@@ -632,10 +766,6 @@ function artistPortrait(slot) {
     : '<span class="set-recommendation" aria-hidden="true">?</span>';
 }
 
-function stageOption(stage) {
-  return `<option value="${stage.id}" data-stage-label="${stage.id}">${escapeHtml(stageName(stage, stage.id - 1))}</option>`;
-}
-
 function stageSets(stageId) {
   return state.slots.flatMap((slot) => {
     const set = activeSets(slot).find((item) => item.stageId === stageId);
@@ -643,24 +773,150 @@ function stageSets(stageId) {
   });
 }
 
-function renderStageArtist(slot, set) {
-  const name = escapeHtml(slotName(slot));
-  const stages = activeSets(slot).filter((item) => item.stageId);
-  const elsewhere = plannedStages().filter(
-    (stage) => !stages.some((item) => item.stageId === stage.id)
+// An act is one solo set, or the sets of artists playing B2B on that stage.
+function stageActs(stageId) {
+  const acts = [];
+  const groups = new Map();
+  for (const entry of stageSets(stageId)) {
+    const group = entry[1].b2b;
+    if (group !== null && groups.has(group)) groups.get(group).push(entry);
+    else {
+      const act = [entry];
+      acts.push(act);
+      if (group !== null) groups.set(group, act);
+    }
+  }
+  return acts;
+}
+
+function actOf(slot, set) {
+  return stageActs(set.stageId).find((act) => act.some(([item]) => item === slot)) ?? [[slot, set]];
+}
+
+function actName(act) {
+  return act.map(([slot]) => slotName(slot)).join(" b2b ");
+}
+
+// Only named artists play B2B; a recommendation is described in its note instead.
+function canJoin(first, second) {
+  return (
+    first[0][0] !== second[0][0]
   );
-  const context = `stage-title-${set.stageId}`;
+}
+
+// The first act with a time gives the B2B its time.
+function joinActs(acts) {
+  const members = acts.flat();
+  const source = acts.find((act) => hasDetails(act[0][1]))?.[0][1];
+  const details = source ? detailsOf(source) : { ...EMPTY_DETAILS };
+  const group = state.nextB2b++;
+  for (const [, set] of members) Object.assign(set, { b2b: group, ...details });
+  return members;
+}
+
+function joinB2b(first, second) {
+  return joinActs([first, second]);
+}
+
+// Acts that can join a B2B: named artists only, and at least two of them on the stage.
+function pickableActs(stageId) {
+  const acts = stageActs(stageId);
+  return acts.length > 1 ? acts : [];
+}
+
+function pickingOn(stageId) {
+  return state.b2bPick.stageId === stageId;
+}
+
+function pickedActs(stageId) {
+  const { stageId: picked, leads } = state.b2bPick;
+  if (picked !== stageId) return [];
+  return stageActs(stageId).filter((act) => leads.includes(act[0][0].id));
+}
+
+// B2B is opt-in: a quiet link opens selection; only then do rows get checkboxes.
+function renderB2bBar(stageId) {
+  if (!pickableActs(stageId).length || !pickingOn(stageId)) return "";
+  const size = pickedActs(stageId).flat().length;
+  return `<div class="b2b-bar" role="group" aria-label="B2B selection">
+    <span id="b2b-hint-${stageId}">${size < 2 ? "Select 2 or more artists to play B2B." : `${size} artists selected`}</span>
+    <button type="button" class="button button-primary" data-action="make-b2b"${pickedActs(stageId).length < 2 ? " disabled" : ""}>Make B2B</button>
+    <button type="button" class="button" data-action="clear-b2b-pick">Cancel</button>
+  </div>`;
+}
+
+// The time and Split sit under the name, so long B2B names keep the row's width.
+// Every row keeps one 40 px face box: a B2B shows two faces on the diagonal, plus a count.
+function renderFaces(act) {
+  const more = act.length > 2 ? `<span class="face-more">+${act.length - 2}</span>` : "";
+  return `<span class="set-portraits${act.length > 1 ? " is-group" : ""}">${act
+    .slice(0, 2)
+    .map(([member]) => artistPortrait(member))
+    .join("")}${more}</span>`;
+}
+
+function renderActHeading(act, slot, set) {
+  const name = escapeHtml(actName(act));
+  const pickable =
+    pickingOn(set.stageId) && pickableActs(set.stageId).some((item) => item[0][0] === slot);
+  const picked = pickedActs(set.stageId).some((item) => item[0][0] === slot);
+  // While selecting, rows that cannot join keep a checkbox-sized gap so every name lines up.
+  const check = pickable
+    ? `<input type="checkbox" class="b2b-check" data-b2b-pick="${slot.id}"${picked ? " checked" : ""} aria-label="Select ${name} for the B2B" aria-describedby="b2b-hint-${set.stageId}" />`
+    : pickingOn(set.stageId)
+      ? '<span class="b2b-check" aria-hidden="true"></span>'
+      : "";
+  return `<div class="set-artist-heading">${check}${renderFaces(act)}
+    <h4 id="set-artist-${slot.id}-${set.id}">${act.map(([member]) => `<span class="name-part">${escapeHtml(slotName(member))}</span>`).join(" b2b ")}</h4></div>`;
+}
+
+function renderStageArtist(slot, set) {
+  const act = actOf(slot, set);
+  const name = escapeHtml(actName(act));
+  const stages = activeSets(slot).filter((item) => item.stageId);
+  const elsewhere = plannedStages().filter((stage) =>
+    act.every(([member]) => !activeSets(member).some((item) => item.stageId === stage.id))
+  );
+  const menuOpen = state.moveMenu?.slotId === slot.id && state.moveMenu?.setId === set.id;
+  const menuId = `move-menu-${slot.id}-${set.id}`;
   const move =
     state.event.stageCount > 1 && elsewhere.length
-      ? `<select class="select stage-move" data-move-set aria-label="Move ${name} to another stage" aria-describedby="${context}"><option value="">Move to…</option>${elsewhere.map(stageOption).join("")}</select>`
+      ? `<span class="move-wrap">${iconButton(
+          "open-move",
+          elsewhere.length === 1 ? `Move to ${escapeHtml(stageName(elsewhere[0]))}` : "Move to another stage",
+          ICON.move,
+          elsewhere.length === 1
+            ? ` data-move-to="${elsewhere[0].id}"`
+            : ` aria-expanded="${menuOpen}" aria-controls="${menuId}"`
+        )}${
+          menuOpen
+            ? `<span class="move-menu" id="${menuId}">${elsewhere.map((stage) => `<button type="button" data-action="move-set" data-move-to="${stage.id}">Move to ${escapeHtml(stageName(stage))}</button>`).join("")}</span>`
+            : ""
+        }</span>`
+      : "";
+  const merge = pickableActs(set.stageId).some((item) => item[0][0] === slot)
+    ? iconButton("start-b2b", "Make a B2B", ICON.merge, "", `Make a B2B with ${name}`)
+    : "";
+  const detailsOpen = state.detailsOpen?.slotId === slot.id && state.detailsOpen?.setId === set.id;
+  const details = iconButton(
+    "open-details",
+    "Set details",
+    ICON.sliders,
+    ` aria-expanded="${detailsOpen}" aria-controls="details-${slot.id}-${set.id}"`,
+    `Set details for ${name}`
+  );
+  const split =
+    act.length > 1
+      ? iconButton("split-b2b", "Split B2B", ICON.split, "", `Split ${name} into separate sets`)
       : "";
   const remove =
-    stages.length > 1
-      ? `<button type="button" class="remove-set" data-action="remove-set" aria-label="Remove ${name} from this stage" aria-describedby="${context}" title="Remove from this stage"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5"/></svg></button>`
+    act.length === 1 && stages.length > 1
+      ? iconButton("remove-set", "Remove from this stage", ICON.remove, "", `Remove ${name} from this stage`)
       : "";
-  return `<li class="stage-artist" data-artist-stages="${slot.id}" data-set-id="${set.id}">
-    <div class="set-artist-heading">${artistPortrait(slot)}<h4 id="set-artist-${slot.id}-${set.id}">${name}</h4></div>
-    ${renderTimeControl(slot, set)}${move}${remove}</li>`;
+  const picked = pickedActs(set.stageId).some((item) => item[0][0] === slot);
+  // The time and the icon buttons are one unit: they never wrap apart.
+  return `<li class="stage-artist${act.length > 1 ? " stage-b2b-act" : ""}${picked ? " is-picked" : ""}${detailsOpen ? " is-open" : ""}" data-artist-stages="${slot.id}" data-set-id="${set.id}">
+    ${renderActHeading(act, slot, set)}${pickingOn(set.stageId) ? "" : `<div class="set-controls" aria-label="${name}">${details}${merge}${move}${split}${remove}</div>`}${renderSetSummary(slot, set)}${detailsOpen ? renderSetDetails(slot, set, act) : ""}</li>`;
 }
 
 function renderStageCard(stage) {
@@ -670,24 +926,24 @@ function renderStageCard(stage) {
   const missing = multiple ? state.slots.filter((slot) => !sets.some(([item]) => item === slot)) : [];
   const title = `stage-title-${id}`;
   const add = missing.length
-    ? `<select class="select stage-add-artist" data-add-artist aria-label="Add an artist to this stage" aria-describedby="${title}${sets.length ? "" : ` stage-error-${id}" aria-invalid="true`}"><option value="">Add artist…</option>${missing.map((slot) => `<option value="${slot.id}">${escapeHtml(slotName(slot))}</option>`).join("")}</select>`
+    ? `<span class="stage-pick"><select class="select stage-add-artist" data-add-artist aria-label="Add an artist to this stage" aria-describedby="${title}${sets.length ? "" : ` stage-error-${id}" aria-invalid="true`}"><option value="">Add artist…</option>${missing.map((slot) => `<option value="${slot.id}">${escapeHtml(slotName(slot))}</option>`).join("")}</select><button type="button" class="button" data-action="add-artist" aria-label="Add the chosen artist to this stage" aria-describedby="${title}">Add</button></span>`
     : "";
   const artists = sets.length
-    ? `<ul class="stage-artists">${sets.map(([slot, set]) => renderStageArtist(slot, set)).join("")}</ul>`
+    ? `<ul class="stage-artists">${stageActs(id).map(([[slot, set]]) => renderStageArtist(slot, set)).join("")}</ul>`
     : "";
   const error = sets.length
     ? ""
     : `<span class="field-error" id="stage-error-${id}">No AAA artist on this stage. Add one, or remove the stage.</span>`;
-  return `<section class="stage-card" data-venue-stage="${id}" role="group" aria-labelledby="${title}">
+  return `<section class="stage-card${pickingOn(id) ? " is-picking" : ""}" data-venue-stage="${id}" role="group" aria-labelledby="${title}">
     <header class="stage-card-header">
-      <h3 id="${title}" class="${multiple ? "stage-card-title" : "sr-only"}">Stage ${id}</h3>
+      <h3 id="${title}" class="${multiple ? "stage-card-title" : "sr-only"}">${escapeHtml(stage.label)}</h3>
       <label class="venue-field"><span id="venue-name-${id}">Stage name</span>
         <input class="input" data-stage-field="name" aria-labelledby="venue-name-${id} ${title}" maxlength="80" value="${escapeHtml(stage.name)}"${id === 1 ? ' placeholder="e.g. Main stage"' : ""}></label>
       <label class="venue-field"><span id="venue-audience-${id}">People expected</span>
         <input class="input" data-stage-field="audience" aria-labelledby="venue-audience-${id} ${title}" maxlength="40" value="${escapeHtml(stage.audience)}"${id === 1 ? ' placeholder="e.g. 300"' : ""}></label>
-      ${multiple ? `<button type="button" class="undo-button venue-remove" data-action="remove-stage" aria-describedby="${title}">Remove stage</button>` : ""}
+      ${multiple ? `<span class="venue-remove">${iconButton("remove-stage", "Remove stage", ICON.trash, ` aria-describedby="${title}"`)}</span>` : ""}
     </header>
-    ${artists}${add ? `<div class="stage-add">${add}${error}</div>` : ""}</section>`;
+    ${artists}${renderB2bBar(id)}${add ? `<div class="stage-add">${add}${error}</div>` : ""}</section>`;
 }
 
 function unusedStages() {
@@ -713,11 +969,29 @@ function stageLayoutTitle() {
   return state.slots.length > 1 ? "Your artists share one stage" : "One stage";
 }
 
+function showStagePlan() {
+  return state.slots.length > 1 || state.event.stageCount > 1 || state.event.type === "Festival";
+}
+
+// One artist at a club night has no stages to plan, only an estimated set time.
+function renderSingleSet() {
+  const slot = state.slots[0];
+  return `<section class="panel event-panel stage-plan" id="stage-details" aria-labelledby="stage-panel-title">
+    <header class="panel-header"><h2 class="panel-title" id="stage-panel-title">Set time</h2></header>
+    <section class="stage-card" data-venue-stage="1" aria-labelledby="stage-panel-title">
+      <ul class="stage-artists">${renderStageArtist(slot, setForStage(slot, 1))}</ul>
+    </section><div class="stage-warnings"><div class="artist-warning" id="timing-stages" aria-live="polite" aria-atomic="true">${renderStageWarnings()}</div></div></section>`;
+}
+
 function renderStages() {
+  if (!showStagePlan()) return renderSingleSet();
   const removed = state.removedStage?.stage;
+  const split = state.splitB2b;
   const undo = removed
-    ? `<div class="removed-stage"><span>${escapeHtml(stageName(removed, removed.id - 1))} removed.</span> <button type="button" class="undo-button" data-action="undo-stage-removal">Undo</button></div>`
-    : "";
+    ? `<div class="removed-stage"><span>${escapeHtml(stageName(removed))} removed.</span> <button type="button" class="undo-button" data-action="undo-stage-removal">Undo</button></div>`
+    : split
+      ? `<div class="removed-stage"><span>${escapeHtml(split.name)} split into separate sets.</span> <button type="button" class="undo-button" data-action="undo-split">Undo</button></div>`
+      : "";
   const blocked = !canAddStage();
   const hint =
     blocked && state.event.stageCount > 1
@@ -728,7 +1002,7 @@ function renderStages() {
     <p class="stage-layout-title" id="stage-layout-title" tabindex="-1">${escapeHtml(stageLayoutTitle())}</p>
     <div id="stage-plan-body">${undo}
       <div class="stage-cards">${plannedStages().map(renderStageCard).join("")}</div>
-      <div class="stage-warnings">${state.slots.map((slot) => `<div class="artist-warning" id="timing-${slot.id}" aria-live="polite" aria-atomic="true">${renderTimingWarnings(slot)}</div>`).join("")}</div>
+      <div class="stage-warnings"><div class="artist-warning" id="timing-stages" aria-live="polite" aria-atomic="true">${renderStageWarnings()}</div>${state.slots.map((slot) => `<div class="artist-warning" id="timing-${slot.id}" aria-live="polite" aria-atomic="true">${renderTimingWarnings(slot)}</div>`).join("")}</div>
       <div class="stage-footer">
         <button type="button" class="button add-stage" data-action="add-stage"${blocked ? ` disabled${hint ? ' aria-describedby="add-stage-hint"' : ""}` : ""}>
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2v12M2 8h12"/></svg>Add stage
@@ -740,7 +1014,13 @@ function renderStages() {
 function setStageCount(count) {
   state.event.stageCount = count;
   while (state.event.stages.length < count) {
-    state.event.stages.push({ id: state.event.stages.length + 1, name: "", audience: "" });
+    state.event.stagesCreated += 1;
+    state.event.stages.push({
+      id: state.event.stages.length + 1,
+      label: `Stage ${state.event.stagesCreated}`,
+      name: "",
+      audience: "",
+    });
   }
 }
 
@@ -751,6 +1031,10 @@ function refreshStagePlan(focus) {
 
 function changeStagePlan(focus, message) {
   state.removedStage = null;
+  state.splitB2b = null;
+  state.moveMenu = null;
+  state.detailsOpen = null;
+  state.b2bPick = { stageId: null, leads: [] };
   state.setEditor = null;
   refreshStagePlan(focus);
   announce(message);
@@ -760,7 +1044,7 @@ function changeStagePlan(focus, message) {
 function removeStage(id) {
   const stage = state.event.stages[id - 1];
   const slots = [...state.slots];
-  if (state.lastRemoval) slots.push(state.lastRemoval.slot);
+  if (state.lastRemoval) slots.push(...state.lastRemoval.items.map((item) => item.slot));
   state.removedStage = {
     stage,
     stages: structuredClone(state.event.stages),
@@ -780,34 +1064,42 @@ function removeStage(id) {
     if (removed && !slot.sets.some((set) => set.stageId && set.selected)) {
       Object.assign(setForStage(slot, 1), {
         selected: true,
-        start: removed.start,
-        end: removed.end,
+        ...detailsOf(removed),
       });
       if (state.slots.includes(slot)) moved.push(slotName(slot));
     }
   }
   state.setEditor = null;
   refreshStagePlan('[data-action="undo-stage-removal"]');
-  const first = stageName(state.event.stages[0], 0);
+  const first = stageName(state.event.stages[0]);
   announce(
-    `${stageName(stage, id - 1)} removed.${moved.length ? ` ${moved.join(", ")} moved to ${first}.` : ""}`
+    `${stageName(stage)} removed.${moved.length ? ` ${moved.join(", ")} moved to ${first}.` : ""}`
   );
-}
-
-function toggleTimeEditor(slot, set) {
-  const active = state.setEditor;
-  const closing = active?.slotId === slot.id && active.setId === set.id;
-  state.setEditor = closing ? null : { slotId: slot.id, setId: set.id, kind: "time" };
-  const id = `#set-${slot.id}-${set.id}`;
-  refreshStagePlan(closing ? `${id}-time` : `${id}-fields input`);
 }
 
 function moveSet(slot, source, stageId) {
   const destination = setForStage(slot, stageId);
   if (source === destination || destination.selected) return false;
-  Object.assign(destination, { start: source.start, end: source.end, selected: true });
-  Object.assign(source, { selected: false, start: "", end: "" });
+  Object.assign(destination, { ...detailsOf(source), b2b: source.b2b, selected: true });
+  Object.assign(source, { ...EMPTY_DETAILS, selected: false, b2b: null });
   return true;
+}
+
+function refreshSetSummary(target, slot, set) {
+  const row = target.closest("[data-set-id]");
+  const template = document.createElement("template");
+  template.innerHTML = renderSetSummary(slot, set);
+  row.querySelector("[data-set-summary]").replaceWith(template.content);
+}
+
+function moveAct(slot, set, stageId) {
+  const act = actOf(slot, set);
+  const from = set.stageId;
+  for (const [member, memberSet] of act) moveSet(member, memberSet, stageId);
+  changeStagePlan(
+    `${stageRow(stageId, slot)} [data-set-time="start"]`,
+    `${actName(act)} moved to ${nameForSet(setForStage(slot, stageId))}.${emptiedNote(from)}`
+  );
 }
 
 function stageArtist(target) {
@@ -818,7 +1110,7 @@ function stageArtist(target) {
 
 function emptiedNote(stageId) {
   if (stageSets(stageId).length) return "";
-  return ` ${stageName(state.event.stages[stageId - 1], stageId - 1)} now has no AAA artist.`;
+  return ` ${stageName(state.event.stages[stageId - 1])} now has no AAA artist.`;
 }
 
 function stageRow(stageId, slot) {
@@ -826,7 +1118,6 @@ function stageRow(stageId, slot) {
 }
 
 function renderEventStep() {
-  const problem = state.error ? eventProblem() : null;
   return `
     ${renderStepHeader("Tell us about the event")}
     <div class="event-layout">
@@ -835,30 +1126,21 @@ function renderEventStep() {
             <h2 class="panel-title" id="eventDateTimeTitle">Date &amp; time</h2>
           </header>
           <div class="schedule-body">
-            ${scheduleMode("dateMode", "Date", "Set a date")}
-            ${state.event.dateMode === "confirmed" ? scheduleInput("date", "Event date", "date", problem) : ""}
-            ${scheduleMode("timeMode", "Time", "Set times")}
-            ${
-              state.event.timeMode === "confirmed"
-                ? `<div class="field event-hours-field"><div class="inline-fields">${scheduleInput("start", "Starts", "time", problem)}${scheduleInput("end", "Ends", "time", problem)}</div><span class="helper-copy">The event can end the following day.</span></div>`
-                : ""
-            }
+            <div class="schedule-fields">${scheduleInput("date", "Date", "date")}${scheduleInput("start", "Starts", "time")}${scheduleInput("end", "Ends", "time")}</div>
+            <p class="helper-copy" id="schedule-help">Leave any of these empty if it isn’t confirmed yet. The event can end the following day.</p>
           </div>
       </section>
-      <section class="panel event-panel" aria-labelledby="eventIdentityTitle">
-        <header class="panel-header"><h2 class="panel-title" id="eventIdentityTitle">Event identity</h2></header>
+      <section class="panel event-panel" aria-labelledby="eventAboutTitle">
+        <header class="panel-header"><h2 class="panel-title" id="eventAboutTitle">About the event</h2></header>
         <div class="event-panel-body event-fields">
-          <label class="field field-wide"><span class="field-label">Event name</span><input class="input" data-bind="event.name" value="${escapeHtml(state.event.name)}" placeholder="e.g. Saturday Sessions" /></label>
-          <label class="field"><span class="field-label">Event type</span><select class="select" data-bind="event.type">${["", "Club Night", "Festival", "Open Air / Day Party", "Other"].map((value) => option(value, value || "Select type…", state.event.type)).join("")}</select></label>
-          <label class="field"><span class="field-label">Ticketing</span><select class="select" data-bind="event.ticketing">${["", "Ticketed", "Free entry", "Private / guestlist"].map((value) => option(value, value || "Select…", state.event.ticketing)).join("")}</select></label>
-        </div>
-      </section>
-      <section class="panel event-panel" aria-labelledby="eventLocationTitle">
-        <header class="panel-header"><h2 class="panel-title" id="eventLocationTitle">Location</h2></header>
-        <div class="event-panel-body event-fields">
-          <label class="field field-wide"><span class="field-label">Venue / location name</span><input class="input" data-bind="event.venue" value="${escapeHtml(state.event.venue)}" placeholder="e.g. Fabric" /></label>
-          <label class="field"><span class="field-label">City</span><input class="input" data-bind="event.city" value="${escapeHtml(state.event.city)}" placeholder="City" /></label>
+          <p class="helper-copy field-wide about-lead">Share what you know and leave the rest blank.</p>
           <label class="field"><span class="field-label">Country</span><input class="input" name="country" data-bind="event.country" value="${escapeHtml(state.event.country)}" placeholder="e.g. Germany" /></label>
+          <label class="field"><span class="field-label">City</span><input class="input" data-bind="event.city" value="${escapeHtml(state.event.city)}" placeholder="e.g. Berlin" /></label>
+          <label class="field"><span class="field-label">Venue</span><input class="input" data-bind="event.venue" value="${escapeHtml(state.event.venue)}" placeholder="e.g. Fabric" /></label>
+          <label class="field"><span class="field-label">Event name</span><input class="input" data-bind="event.name" value="${escapeHtml(state.event.name)}" placeholder="e.g. Saturday Sessions" /></label>
+          <label class="field"><span class="field-label">Event type</span><select class="select" data-bind="event.type">${["", "Club Night", "Festival", "Open Air / Day Party", "Other"].map((value) => option(value, value || "Not decided yet", state.event.type)).join("")}</select></label>
+          <label class="field"><span class="field-label">Ticketing</span><select class="select" data-bind="event.ticketing">${["", "Ticketed", "Free entry", "Private / guestlist"].map((value) => option(value, value || "Not decided yet", state.event.ticketing)).join("")}</select></label>
+          <label class="field field-wide"><span class="field-label">Other artists on the bill</span><textarea class="textarea" data-bind="event.lineup" maxlength="500" rows="2" placeholder="Names of other acts playing, if known">${escapeHtml(state.event.lineup)}</textarea></label>
         </div>
       </section>
       ${renderStages()}
@@ -866,16 +1148,22 @@ function renderEventStep() {
     ${renderActionDock("Next: budget")}`;
 }
 
+// BA: currency and range on one line, like the phone field.
 function renderBudgetStep() {
-  const count = state.slots.length;
+  const ranges = ["", "Under 1,000", "1,000–2,500", "2,500–5,000", "5,000–10,000", "10,000–25,000", "25,000–50,000", "50,000+", "Prefer to discuss"];
   return `
     ${renderStepHeader("Set the total budget", "One range for all the artists in this enquiry.")}
     ${renderError()}
     <section class="panel">
       <div class="form-grid">
-        <label class="field"><span class="field-label">Currency</span><select class="select" data-bind="budget.currency">${["EUR", "GBP", "USD"].map((value) => option(value, value, state.budget.currency)).join("")}</select></label>
-        <label class="field"><span class="field-label">Total budget <span class="field-hint">(optional)</span></span><select class="select" data-bind="budget.range">${["", "Under 1,000", "1,000–2,500", "2,500–5,000", "5,000–10,000", "10,000–25,000", "25,000–50,000", "50,000+", "Prefer to discuss"].map((value) => option(value, value || "Select a range…", state.budget.range)).join("")}</select></label>
-        <p class="helper-copy field full">Covers ${count === 1 ? "the artist" : `the ${count} artists`} in this enquiry. The booking team confirms final fees and availability.</p>
+        <div class="field full">
+          <span class="field-label" id="budget-label">Total budget for all artists</span>
+          <span class="budget-row" role="group" aria-labelledby="budget-label">
+            <select class="select" data-bind="budget.currency" aria-label="Currency">${["EUR", "GBP", "USD"].map((value) => option(value, value, state.budget.currency)).join("")}</select>
+            <select class="select" data-bind="budget.range" aria-label="Budget range">${ranges.map((value) => option(value, value || "Select a range…", state.budget.range)).join("")}</select>
+          </span>
+        </div>
+        <p class="helper-copy field full">The booking team confirms final fees and availability.</p>
       </div>
     </section>
     ${renderActionDock("Next: contact")}`;
@@ -894,47 +1182,61 @@ function stagesSummary() {
   return stages
     .map((stage, index) => {
       const audience = stage.audience.trim();
-      return `${stageName(stage, index)}${audience ? ` (${audience} people)` : ""}`;
+      return `${stageName(stage)}${audience ? ` (${audience} people)` : ""}`;
     })
     .join(" · ");
 }
 
+const HEAR_ABOUT = ["Instagram", "SoundCloud / YouTube", "Google search", "Personal referral", "Booked with us before", "Other"];
+
+// Three short groups. WhatsApp is one tick for the common case, with a button for another number.
 function renderContactStep() {
-  const whatsapp = state.contact.whatsappMode;
+  const { contact } = state;
   const problems = contactProblems();
+  const codes = [["", "Code"], ["+31", "NL +31"], ["+44", "GB +44"], ["+49", "DE +49"], ["+55", "BR +55"], ["+358", "FI +358"]];
+  const other = contact.whatsappOtherOpen
+    ? `<label class="field full"><span class="field-label">Other WhatsApp number or @username</span><input class="input" id="contact-whatsapp" data-bind="contact.whatsapp" value="${escapeHtml(contact.whatsapp)}" placeholder="+31 6 1234 5678 or @username" /></label>`
+    : `<button type="button" class="button contact-reveal" data-action="whatsapp-other">${ICON.plus}Other WhatsApp number</button>`;
   return `
     ${renderStepHeader("Who should we contact?", "We’ll reply to this email with availability and a quote.")}
-      <section class="panel">
+    <div class="contact-groups">
+      <section class="panel event-panel" aria-labelledby="contact-you">
+        <header class="panel-header"><h2 class="panel-title" id="contact-you">You</h2></header>
         <div class="form-grid">
+          <p class="required-legend field full">* Required</p>
           ${contactInput("name", "Your name", "text", "Jane Smith", "name", problems)}
           ${contactInput("email", "Email address", "email", "jane@example.com", "email", problems)}
-          <label class="field full"><span class="field-label">Company / promoter</span><input class="input" data-bind="contact.company" value="${escapeHtml(state.contact.company)}" placeholder="Your venue, brand or agency" autocomplete="organization" /></label>
-          <label class="field full"><span class="field-label">Phone number <span class="field-hint">(optional)</span></span><span class="phone-row"><select class="select" data-bind="contact.phoneCode" aria-label="Phone country code">${[
-            ["", "Code"],
-            ["+31", "NL +31"],
-            ["+44", "GB +44"],
-            ["+49", "DE +49"],
-            ["+55", "BR +55"],
-            ["+358", "FI +358"],
-          ]
-            .map(([value, label]) => option(value, label, state.contact.phoneCode))
-            .join(
-              ""
-            )}</select><input class="input" type="tel" data-bind="contact.phone" value="${escapeHtml(state.contact.phone)}" placeholder="Phone number" autocomplete="tel-national" /></span></label>
-          <label class="field full"><span class="field-label">WhatsApp <span class="field-hint">(optional)</span></span><select class="select" data-bind="contact.whatsappMode">${[
-            ["none", "Not needed"],
-            ["same", "Same as phone number"],
-            ["different", "Different number"],
-            ["username", "Username"],
-          ]
-            .map(([value, label]) => option(value, label, whatsapp))
-            .join("")}</select></label>
-          ${whatsapp === "different" ? `<label class="field full"><span class="field-label">WhatsApp number</span><input class="input" type="tel" data-bind="contact.whatsapp" value="${escapeHtml(state.contact.whatsapp)}" placeholder="International WhatsApp number" /></label>` : ""}
-          ${whatsapp === "username" ? `<label class="field full"><span class="field-label">WhatsApp username</span><input class="input" data-bind="contact.whatsapp" value="${escapeHtml(state.contact.whatsapp)}" placeholder="Username without @" /></label>` : ""}
-          <label class="field full"><span class="field-label">Anything else? <span class="field-hint">(optional)</span></span><textarea class="textarea" data-bind="contact.message" placeholder="Add context that will help the booking conversation…">${escapeHtml(state.contact.message)}</textarea></label>
+          <label class="field full"><span class="field-label">Company / promoter</span><input class="input" data-bind="contact.company" value="${escapeHtml(contact.company)}" placeholder="Your venue, brand or agency" autocomplete="organization" /></label>
         </div>
       </section>
+      <section class="panel event-panel" aria-labelledby="contact-phone">
+        <header class="panel-header"><h2 class="panel-title" id="contact-phone">Phone</h2></header>
+        <div class="form-grid">
+          <label class="field full"><span class="field-label">Phone number</span><span class="phone-row"><select class="select" data-bind="contact.phoneCode" aria-label="Phone country code">${codes
+            .map(([value, label]) => option(value, label, contact.phoneCode))
+            .join("")}</select><input class="input" type="tel" data-bind="contact.phone" value="${escapeHtml(contact.phone)}" placeholder="Phone number" autocomplete="tel-national" /></span></label>
+          <label class="check-row field full"><input type="checkbox" data-bind="contact.whatsappSame"${contact.whatsappSame ? " checked" : ""} /> This number is on WhatsApp</label>
+          <div class="field full">${other}</div>
+        </div>
+      </section>
+      <section class="panel event-panel" aria-labelledby="contact-more">
+        <header class="panel-header"><h2 class="panel-title" id="contact-more">A little more</h2></header>
+        <div class="form-grid">
+          <label class="field"><span class="field-label">How did you hear about AAA?</span><select class="select" data-bind="contact.hearAbout">${[["", "Choose…"], ...HEAR_ABOUT.map((v) => [v, v])]
+            .map(([value, label]) => option(value, label, contact.hearAbout))
+            .join("")}</select></label>
+          <label class="field full"><span class="field-label">Anything else?</span><textarea class="textarea" data-bind="contact.message" placeholder="Add context that will help the booking conversation…">${escapeHtml(contact.message)}</textarea></label>
+        </div>
+      </section>
+    </div>
     ${renderActionDock("Review enquiry")}`;
+}
+
+// Empty optional fields collapse into one line with a way back to the step.
+function reviewMissing(items, step, section) {
+  const missing = items.filter(([, value]) => !value).map(([label]) => label);
+  if (!missing.length) return "";
+  return `<p class="review-wide review-missing"><span class="summary-label">Not added yet</span><br />${escapeHtml(missing.join(" · "))} <button type="button" class="undo-button" data-action="go-step" data-step="${step}" aria-label="Add ${section} details">Add</button></p>`;
 }
 
 // Required rows always show, so a gap is visible; optional rows appear only when filled.
@@ -945,35 +1247,56 @@ function reviewItem(label, value, { required = false, wide = false } = {}) {
 
 function reviewArtist(slot, index) {
   const sets = activeSets(slot);
+  const stagesNamed = state.event.stageCount > 1 || Boolean(state.event.stages[0].name.trim());
   const details = sets
-    .map(
-      (set) =>
-        `<span class="review-set">${escapeHtml([nameForSet(set) || "Stage undecided", estimatedTime(set) ? `Est. ${estimatedTime(set)}` : sets.length > 1 ? "Time TBC" : ""].filter(Boolean).join(" · "))}</span>`
+    .map((set) =>
+      [
+        stagesNamed ? nameForSet(set) || "Stage undecided" : "",
+        set.stageId && actOf(slot, set).length > 1
+          ? `B2B with ${actName(actOf(slot, set).filter(([member]) => member !== slot))}`
+          : "",
+        estimatedTime(set) ? `Est. ${estimatedTime(set)}` : sets.length > 1 ? "Time TBC" : "",
+        set.role,
+        set.energy === "Any" ? "" : set.energy,
+        tempoLabel(set),
+      ]
+        .filter(Boolean)
+        .join(" · ")
     )
-    .join("");
-  return `<li><span>${String(index + 1).padStart(2, "0")}</span><strong>${escapeHtml(slotName(slot))}${sets.length > 1 ? `<small class="set-description">${setCountLabel(sets.length)}</small>` : ""}</strong><div>${escapeHtml(slotPreferences(slot))}${details}${renderTimingWarnings(slot)}</div></li>`;
-}
-
-function setSummary(slot) {
-  return [
-    slot.role,
-    slot.energy === "Any" ? "" : slot.energy,
-    slot.bpmMin || slot.bpmMax ? bpmLabel(slot) : "",
-  ]
     .filter(Boolean)
-    .join(" · ");
-}
-
-function slotPreferences(slot) {
-  return [setSummary(slot), slot.mode === "help" ? slot.sound : ""].filter(Boolean).join(" · ");
+    .map((text) => `<span class="review-set">${escapeHtml(text)}</span>`)
+    .join("");
+  return `<li><span>${String(index + 1).padStart(2, "0")}</span><strong>${escapeHtml(slotName(slot))}${sets.length > 1 ? `<small class="set-description">${setCountLabel(sets.length)}</small>` : ""}</strong><div>${slot.mode === "help" && slot.sound.trim() ? `<span class="review-set">${escapeHtml(slot.sound.trim())}</span>` : ""}${details}${renderTimingWarnings(slot)}</div></li>`;
 }
 
 function whatsappSummary() {
-  const { whatsappMode, whatsapp } = state.contact;
-  if (whatsappMode === "same") return "Same as phone";
-  if (whatsappMode === "username" && whatsapp) return `@${whatsapp.replace(/^@/, "")}`;
-  if (whatsappMode === "different") return whatsapp;
-  return "";
+  const { whatsappSame, whatsappOtherOpen, whatsapp } = state.contact;
+  const otherValue = whatsappOtherOpen ? whatsapp.trim() : "";
+  return [whatsappSame ? "Same as phone" : "", otherValue].filter(Boolean).join(" · ");
+}
+
+function eventOptional() {
+  return [
+    ["Event", state.event.name],
+    ["Type", state.event.type],
+    ["Venue", state.event.venue],
+    ["Location", [state.event.city, state.event.country].filter(Boolean).join(", ")],
+    ["Ticketing", state.event.ticketing],
+    ["Other artists", state.event.lineup.trim()],
+  ];
+}
+
+function contactOptional() {
+  return [
+    ["Company / promoter", state.contact.company],
+    [
+      "Phone",
+      state.contact.phone &&
+        [state.contact.phoneCode, state.contact.phone].filter(Boolean).join(" "),
+    ],
+    ["WhatsApp", whatsappSummary()],
+    ["How you heard about AAA", state.contact.hearAbout],
+  ];
 }
 
 function renderReviewStep() {
@@ -994,48 +1317,36 @@ function renderReviewStep() {
     <div class="review-stack">
       <section class="review-section">
         <header class="review-header"><h2 class="panel-title">Artist lineup</h2><button class="review-edit" type="button" data-action="go-step" data-step="0">Edit artists</button></header>
-        <div class="review-content"><ol class="review-lineup">${state.slots.map(reviewArtist).join("")}</ol>
-        <button type="button" class="undo-button review-stage-edit" data-action="edit-reviewed-sets">Edit stages and set times</button></div>
+        <div class="review-content"><ol class="review-lineup">${state.slots.map(reviewArtist).join("")}</ol>${renderStageWarnings().replace(/ <button[^>]*data-action="join-b2b"[^>]*>[^<]*<\/button>/g, "")}
+        <button type="button" class="undo-button review-stage-edit" data-action="edit-reviewed-sets">${showStagePlan() ? "Edit stages and set times" : "Edit set time"}</button></div>
       </section>
       <section class="review-section">
-        <header class="review-header"><h2 class="panel-title">Event</h2><button class="review-edit" type="button" data-action="go-step" data-step="1">Edit</button></header>
+        <header class="review-header"><h2 class="panel-title">Event</h2><button class="review-edit" type="button" data-action="go-step" data-step="1" aria-label="Edit event">Edit</button></header>
         <div class="review-content">${[
           reviewItem("Date", formatEventDate(), { required: true }),
           reviewItem("Event hours", formatEventHours(), { required: true }),
-          reviewItem("Event", state.event.name, { required: true }),
-          reviewItem("Type", state.event.type),
-          reviewItem("Venue", state.event.venue, { required: true }),
+          ...eventOptional().map(([label, value]) => reviewItem(label, value)),
           reviewItem("Stages", stagesSummary()),
-          reviewItem(
-            "Location",
-            [state.event.city, state.event.country].filter(Boolean).join(", "),
-            { required: true }
-          ),
-          reviewItem("Ticketing", state.event.ticketing),
+          reviewMissing(eventOptional(), 1, "event"),
         ].join("")}</div>
       </section>
       <section class="review-section">
-        <header class="review-header"><h2 class="panel-title">Total budget</h2><button class="review-edit" type="button" data-action="go-step" data-step="2">Edit</button></header>
+        <header class="review-header"><h2 class="panel-title">Total budget</h2><button class="review-edit" type="button" data-action="go-step" data-step="2" aria-label="Edit budget">Edit</button></header>
         <div class="review-content"><p><span class="summary-label">All requested artists</span><br />${escapeHtml(budgetSummary())}</p></div>
       </section>
       <section class="review-section">
-        <header class="review-header"><h2 class="panel-title">Contact</h2><button class="review-edit" type="button" data-action="go-step" data-step="3">Edit</button></header>
+        <header class="review-header"><h2 class="panel-title">Contact</h2><button class="review-edit" type="button" data-action="go-step" data-step="3" aria-label="Edit contact">Edit</button></header>
         <div class="review-content">${[
           reviewItem("Name", state.contact.name, { required: true }),
           reviewItem("Email", state.contact.email, { required: true }),
-          reviewItem("Company / promoter", state.contact.company),
-          reviewItem(
-            "Phone",
-            state.contact.phone &&
-              [state.contact.phoneCode, state.contact.phone].filter(Boolean).join(" ")
-          ),
-          reviewItem("WhatsApp", whatsappSummary()),
+          ...contactOptional().map(([label, value]) => reviewItem(label, value)),
           reviewItem("Anything else", state.contact.message, { wide: true }),
+          reviewMissing(contactOptional(), 3, "contact"),
         ].join("")}</div>
       </section>
     </div>
     <p class="prototype-disclaimer">Prototype only. The production version would apply validation, Turnstile verification, privacy handling, and the existing first-party enquiry pipeline.</p>
-    ${renderActionDock("Send enquiry · prototype", { final: true })}`;
+    ${renderActionDock("Send enquiry", { final: true })}`;
 }
 
 function render() {
@@ -1077,7 +1388,7 @@ function contactInput(field, label, type, placeholder, autocomplete, problems) {
   const id = `contact-${field}`;
   return `<div class="field">
     <label class="field-label" for="${id}">${label} *</label>
-    <input class="input" type="${type}" id="${id}" data-bind="contact.${field}" value="${escapeHtml(state.contact[field])}" placeholder="${placeholder}" autocomplete="${autocomplete}"${message ? ` aria-invalid="true" aria-describedby="${id}-error"` : ""} />
+    <input class="input" type="${type}" id="${id}" data-bind="contact.${field}" value="${escapeHtml(state.contact[field])}" placeholder="${placeholder}" autocomplete="${autocomplete}" aria-required="true"${message ? ` aria-invalid="true" aria-describedby="${id}-error"` : ""} />
     ${message ? `<span class="field-error" id="${id}-error">${escapeHtml(message)}</span>` : ""}
   </div>`;
 }
@@ -1157,7 +1468,7 @@ document.addEventListener("click", (event) => {
     const id = state.event.stageCount;
     changeStagePlan(
       `[data-venue-stage="${id}"] [data-stage-field="name"]`,
-      `Stage ${id} added. Add an artist to it or move one here.`
+      `${state.event.stages[id - 1].label} added. Add an artist to it or move one here.`
     );
     return;
   }
@@ -1172,7 +1483,7 @@ document.addEventListener("click", (event) => {
     for (const [slot, previous] of sets) slot.sets = previous;
     changeStagePlan(
       `[data-venue-stage="${stage.id}"] [data-stage-field="name"]`,
-      `${stageName(stage, stage.id - 1)} restored.`
+      `${stageName(stage)} restored.`
     );
     return;
   }
@@ -1186,18 +1497,135 @@ document.addEventListener("click", (event) => {
     );
     return;
   }
-  if (action === "edit-time") {
+  if (action === "whatsapp-other") {
+    state.contact.whatsappOtherOpen = true;
+    render();
+    queueFocus("#contact-whatsapp");
+    return;
+  }
+  if (action === "open-details" || action === "close-details") {
     const { slot, set } = stageArtist(target);
-    toggleTimeEditor(slot, set);
+    const open = state.detailsOpen?.slotId === slot.id && state.detailsOpen?.setId === set.id;
+    state.detailsOpen = open ? null : { slotId: slot.id, setId: set.id };
+    refreshStagePlan(
+      open
+        ? `${stageRow(set.stageId, slot)} [data-action="open-details"]`
+        : `#details-${slot.id}-${set.id} [data-set-time="start"]`
+    );
+    return;
+  }
+  if (action === "open-move") {
+    const { slot, set } = stageArtist(target);
+    if (target.dataset.moveTo) {
+      moveAct(slot, set, Number(target.dataset.moveTo));
+      return;
+    }
+    const open = state.moveMenu?.slotId === slot.id && state.moveMenu?.setId === set.id;
+    state.moveMenu = open ? null : { slotId: slot.id, setId: set.id };
+    refreshStagePlan(open ? `${stageRow(set.stageId, slot)} [data-action="open-move"]` : `#move-menu-${slot.id}-${set.id} button`);
+    return;
+  }
+  if (action === "move-set") {
+    const { slot, set } = stageArtist(target);
+    moveAct(slot, set, Number(target.dataset.moveTo));
+    return;
+  }
+  if (action === "add-artist") {
+    const select = target.closest(".stage-pick").querySelector("select");
+    if (!select.value) {
+      select.focus();
+      return;
+    }
+    const stageId = Number(target.closest("[data-venue-stage]").dataset.venueStage);
+    const slot = state.slots.find((item) => item.id === Number(select.value));
+    setForStage(slot, stageId).selected = true;
+    changeStagePlan(
+      `${stageRow(stageId, slot)} [data-set-time="start"]`,
+      `${slotName(slot)} added to ${stageName(state.event.stages[stageId - 1])}.`
+    );
+    return;
+  }
+  if (action === "make-b2b") {
+    const stageId = state.b2bPick.stageId;
+    const acts = pickedActs(stageId);
+    if (acts.length < 2) return;
+    const members = joinActs(acts);
+    changeStagePlan(
+      `${stageRow(stageId, members[0][0])} [data-set-time="start"]`,
+      `${actName(members)} now play B2B on one line.`
+    );
+    return;
+  }
+  // The merge icon opens B2B selection with its own artist ticked; inside selection it toggles.
+  if (action === "start-b2b") {
+    const stageId = Number(target.closest("[data-venue-stage]").dataset.venueStage);
+    const lead = stageArtist(target).slot.id;
+    const leads = pickingOn(stageId) ? state.b2bPick.leads : [];
+    state.b2bPick = {
+      stageId,
+      leads: leads.includes(lead) ? leads.filter((id) => id !== lead) : [...leads, lead],
+    };
+    refreshStagePlan(`[data-b2b-pick="${lead}"]`);
+    announce("Select the artists playing together, then choose Make B2B.");
+    return;
+  }
+  if (action === "clear-b2b-pick") {
+    const stageId = state.b2bPick.stageId;
+    state.b2bPick = { stageId: null, leads: [] };
+    refreshStagePlan(`[data-venue-stage="${stageId}"] [data-action="start-b2b"]`);
+    announce("B2B selection closed.");
+    return;
+  }
+  if (action === "join-b2b") {
+    const [stageId, firstId, secondId] = target.dataset.join.split(",").map(Number);
+    const acts = stageActs(stageId);
+    const find = (id) => acts.find((act) => act.some(([slot]) => slot.id === id));
+    const first = find(firstId);
+    const second = find(secondId);
+    if (!first || !second || !canJoin(first, second)) return;
+    joinB2b(first, second);
+    const lead = first[0][0];
+    changeStagePlan(
+      `${stageRow(stageId, lead)} [data-set-time="start"]`,
+      `${actName([...first, ...second])} now play B2B.`
+    );
+    return;
+  }
+  if (action === "split-b2b") {
+    const { slot, set } = stageArtist(target);
+    const act = actOf(slot, set);
+    const split = { name: actName(act), sets: act.map(([, item]) => [item, item.b2b]) };
+    for (const [, item] of act) item.b2b = null;
+    state.setEditor = null;
+    state.removedStage = null;
+    state.splitB2b = split;
+    refreshStagePlan('[data-action="undo-split"]');
+    announce(`${split.name} split into separate sets, each keeping the time.`);
+    return;
+  }
+  if (action === "undo-split" && state.splitB2b) {
+    const { name, sets } = state.splitB2b;
+    for (const [item, group] of sets) item.b2b = group;
+    const lead = state.slots.find((slot) => slot.sets.includes(sets[0][0]));
+    changeStagePlan(
+      lead ? `${stageRow(sets[0][0].stageId, lead)} [data-set-time="start"]` : "",
+      `${name} restored as a B2B.`
+    );
     return;
   }
   if (action === "undo-remove" && state.lastRemoval) {
-    const { slot, index, furthestStep } = state.lastRemoval;
-    state.slots.splice(index, 0, slot);
+    const { items, name, furthestStep } = state.lastRemoval;
+    for (const { slot, index } of [...items].sort((a, b) => a.index - b.index))
+      state.slots.splice(index, 0, slot);
     state.furthestStep = furthestStep;
     state.lastRemoval = null;
-    refreshArtists(artistControl(slot));
-    announce(`${slotName(slot)} restored.`);
+    const first = items[0].slot;
+    refreshArtists(first.mode === "help" ? "#recommendation" : artistControl(first));
+    announce(`${name} restored.`);
+  }
+  if (action === "recommend-fewer") {
+    const help = state.slots.filter((slot) => slot.mode === "help");
+    if (help.length > 1) removeRequests([help.at(-1)], slotName(help.at(-1)), '[data-action="recommend-fewer"]');
   }
   if (action === "submit-demo") {
     state.submitted = true;
@@ -1217,10 +1645,33 @@ function updateBoundControl(target) {
     state.removedStage = null;
     workArea.querySelector(".removed-stage")?.remove();
     const { slot, set } = stageArtist(target);
+    const act = actOf(slot, set);
     set[target.dataset.setTime] = target.value;
-    target.closest("[data-set-id]").querySelector("[data-time-value]").textContent =
-      estimatedTime(set) || "Estimated time";
-    refreshTimingWarnings(slot);
+    setTime(set, set.start, set.length);
+    for (const [, item] of act) setTime(item, set.start, set.length);
+    target.closest("[data-set-id]").querySelector("[data-set-ends]").textContent = endsLabel(set);
+    refreshSetSummary(target, slot, set);
+    for (const [member] of act) refreshTimingWarnings(member);
+    refreshStageWarnings();
+    return;
+  }
+  if (target.dataset.setField) {
+    const { slot, set } = stageArtist(target);
+    const field = target.dataset.setField;
+    if (field === "sound") slot.sound = target.value;
+    else {
+      set[field] = target.value;
+      // A new lower bound above the upper one clears the upper bound instead of swapping.
+      if (field === "bpmMin" && set.bpmMax && Number(set.bpmMax) < Number(set.bpmMin)) set.bpmMax = "";
+      if (field === "band" && set.band !== "custom") Object.assign(set, { bpmMin: "", bpmMax: "" });
+      for (const [, item] of actOf(slot, set)) Object.assign(item, detailsOf(set));
+    }
+    // Choosing a custom range or a new lower bound changes which fields and values exist.
+    if (field === "band" || field === "bpmMin") {
+      refreshStagePlan(`#${target.id}`);
+      return;
+    }
+    refreshSetSummary(target, slot, set);
     return;
   }
   if (target.dataset.stageField) {
@@ -1229,15 +1680,26 @@ function updateBoundControl(target) {
     if (stage[target.dataset.stageField] === target.value) return;
     stage[target.dataset.stageField] = target.value;
     if (target.dataset.stageField === "name") {
-      for (const label of workArea.querySelectorAll(`[data-stage-label="${id}"]`))
-        label.textContent = stageName(stage, id - 1);
+      for (const button of workArea.querySelectorAll(`[data-move-to="${id}"]`)) {
+        const label = `Move to ${stageName(stage)}`;
+        if (button.hasAttribute("aria-label")) button.setAttribute("aria-label", label);
+        if (button.dataset.tip) button.dataset.tip = label;
+        else button.textContent = label;
+      }
       for (const slot of state.slots) refreshTimingWarnings(slot);
     }
     return;
   }
   const value = target.type === "checkbox" ? String(target.checked) : target.value;
   if (target.dataset.bind) {
-    setNested(target.dataset.bind, value);
+    setNested(target.dataset.bind, target.type === "checkbox" ? target.checked : value);
+    const [group, field] = target.dataset.bind.split(".");
+    if (group === "contact" && target.getAttribute("aria-invalid") && !contactProblems()[field]) {
+      target.removeAttribute("aria-invalid");
+      target.removeAttribute("aria-describedby");
+      document.getElementById(`${target.id}-error`)?.remove();
+    }
+    if (state.step === 1) refreshStageWarnings();
     if (state.step === 1 && state.error && state.error !== eventProblem()?.message) {
       state.error = "";
       const invalid = workArea.querySelector('[aria-invalid="true"]');
@@ -1249,59 +1711,57 @@ function updateBoundControl(target) {
     }
   }
 
-  const slotId = Number(target.dataset.slotId);
-  const slot = state.slots.find((item) => item.id === slotId);
-  if (slot && target.dataset.slotBind) {
-    slot[target.dataset.slotBind] = value;
-    // A reversed tempo range is read as the same range, so the organiser never sees an error.
-    if (slot.bpmMin && slot.bpmMax && Number(slot.bpmMin) > Number(slot.bpmMax)) {
-      [slot.bpmMin, slot.bpmMax] = [slot.bpmMax, slot.bpmMin];
-      const fields = target.closest(".editor-fields");
-      fields.querySelector('[data-slot-bind="bpmMin"]').value = slot.bpmMin;
-      fields.querySelector('[data-slot-bind="bpmMax"]').value = slot.bpmMax;
-    }
-    document.querySelector(`[data-summary="${slot.id}"]`).textContent = setSummary(slot);
-  }
 }
+
+document.addEventListener("focusin", (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLElement) || !target.dataset.setTime) return;
+  const { slot, set } = stageArtist(target);
+  state.setEditor = { slotId: slot.id, setId: set.id, kind: target.dataset.setTime };
+});
 
 document.addEventListener("input", (event) => {
   const target = event.target;
   if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
+  if (target.dataset.setField === "sound") {
+    updateBoundControl(target);
+    return;
+  }
   updateBoundControl(target);
 });
 
 document.addEventListener("change", (event) => {
   const target = event.target;
   if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) return;
-  if (target.matches("[data-move-set]") && target.value) {
-    const { slot, set } = stageArtist(target);
-    const stageId = Number(target.value);
-    if (moveSet(slot, set, stageId))
-      changeStagePlan(
-        `${stageRow(stageId, slot)} [data-action="edit-time"]`,
-        `${slotName(slot)} moved to ${nameForSet(setForStage(slot, stageId))}.${emptiedNote(set.stageId)}`
-      );
+  if (target.matches("[data-add-artist]")) return;
+  if (target.dataset.setField) {
+    updateBoundControl(target);
     return;
   }
-  if (target.matches("[data-add-artist]") && target.value) {
+  if (target.matches("[data-b2b-pick]")) {
     const stageId = Number(target.closest("[data-venue-stage]").dataset.venueStage);
-    const slot = state.slots.find((item) => item.id === Number(target.value));
-    setForStage(slot, stageId).selected = true;
-    changeStagePlan(
-      `${stageRow(stageId, slot)} [data-action="edit-time"]`,
-      `${slotName(slot)} added to ${stageName(state.event.stages[stageId - 1], stageId - 1)}.`
-    );
+    const lead = Number(target.dataset.b2bPick);
+    const pick = state.b2bPick.leads;
+    const leads = target.checked ? [...pick, lead] : pick.filter((id) => id !== lead);
+    state.b2bPick = { stageId, leads };
+    refreshStagePlan(`[data-b2b-pick="${lead}"]`);
+    if (leads.length === 2 && target.checked) announce("Make B2B is now available below the list.");
     return;
   }
   if (target.hasAttribute("data-artist")) {
     if (target.checked) addRequest(target.dataset.artist);
-    else removeRequest(state.slots.find((slot) => slot.id === Number(target.dataset.slotId)));
+    else if (target.dataset.artist === "") {
+      const help = state.slots.filter((slot) => slot.mode === "help");
+      removeRequests(help, help.length > 1 ? `${help.length} recommendations` : slotName(help[0]), "#recommendation");
+    } else removeRequest(state.slots.find((slot) => slot.id === Number(target.dataset.slotId)));
     return;
   }
   const focusSelector = stableControlSelector(target);
   updateBoundControl(target);
   if (state.step === 1) {
-    if (target.name === "dateMode" || target.name === "timeMode") {
+    if (
+      target.dataset.bind === "event.type"
+    ) {
       render();
       workArea.querySelector(focusSelector)?.focus({ preventScroll: true });
     }

@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Suggestions · date and time</title>
+    <link rel="stylesheet" href="prototype.css" />
+    <style>
+      /* Static comparison only: same stage card, three action systems, desktop and phone width. */
+      .page { max-width: 1280px; margin: 0 auto; padding: 32px 24px 80px; }
+      .page > h1 { margin: 0 0 8px; font-size: 2rem; }
+      .page > p { margin: 0 0 32px; color: var(--text-muted); max-width: 70ch; }
+      .option { margin-bottom: 56px; padding-top: 24px; border-top: 1px solid var(--border-strong); }
+      .option h2 { margin: 0 0 4px; font-size: 1.375rem; }
+      .option > p { margin: 0 0 20px; color: var(--text-muted); max-width: 80ch; }
+      .frames { display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start; }
+      .frame { flex: 0 0 auto; }
+      .frame > span { display: block; margin-bottom: 8px; color: var(--text-quiet); font-size: 0.8125rem; }
+      .desk { width: 720px; max-width: 100%; }
+      .phone { width: 360px; }
+
+      .card { border: 1px solid var(--border); background: var(--surface); }
+      .card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 14px; }
+      .card-head strong { margin-inline-end: auto; }
+      .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px; border-top: 1px solid var(--border); }
+      .who { display: flex; align-items: center; gap: 12px; flex: 1 1 max-content; min-width: 0; }
+      .faces { display: flex; flex-shrink: 0; }
+      .faces img { width: 40px; height: 40px; }
+      .faces img + img { margin-inline-start: -14px; outline: 2px solid var(--surface); }
+      .phone .faces img { width: 32px; height: 32px; }
+      .phone .faces img + img { margin-inline-start: -12px; }
+      .text { display: grid; gap: 4px; min-width: 0; }
+      .text b { font-size: 1rem; }
+      .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+      .foot { display: flex; flex-wrap: wrap; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--border); }
+      .below { display: flex; gap: 10px; margin-top: 14px; }
+      svg { flex-shrink: 0; }
+
+      /* Shared button tiers */
+      .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid var(--border-strong); background: transparent; color: var(--text); font: inherit; font-size: 0.9375rem; font-weight: 600; white-space: nowrap; }
+      .btn:hover { border-color: var(--text); }
+      .btn.primary { border-color: var(--action); background: var(--action); color: var(--action-text); }
+
+      /* D: time is a field; every other row action lives in one menu */
+      .field-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; font-size: 0.9375rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .field-btn.empty { color: var(--text-faint); }
+      .more { width: 44px; min-height: 44px; padding: 0; }
+      .menu-wrap { position: relative; }
+      .menu { position: absolute; z-index: 2; top: calc(100% + 4px); right: 0; min-width: 200px; margin: 0; padding: 4px 0; list-style: none; border: 1px solid var(--border-strong); background: var(--surface-active); }
+      .menu li button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 0 14px; border: 0; background: none; color: var(--text); font: inherit; font-size: 0.9375rem; text-align: start; }
+      .menu li button:hover { background: var(--selected-surface); }
+      .menu .danger { color: var(--error); }
+      .menu hr { margin: 4px 0; border: 0; border-top: 1px solid var(--border); }
+
+      /* E: time is a field; each row action is a square icon button with a tooltip label */
+      .icon { width: 44px; min-height: 44px; padding: 0; }
+      .icon[data-tip] { position: relative; }
+      .icon[data-tip]:hover::after, .icon[data-tip]:focus-visible::after { content: attr(data-tip); position: absolute; z-index: 2; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); padding: 4px 8px; background: var(--text); color: var(--bg); font-size: 0.8125rem; font-weight: 600; white-space: nowrap; }
+      .tip-shown::after { content: attr(data-tip); position: absolute; z-index: 2; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); padding: 4px 8px; background: var(--text); color: var(--bg); font-size: 0.8125rem; font-weight: 600; white-space: nowrap; }
+
+      /* G: typographic tiers; in-row actions are small uppercase labels like the panel titles */
+      .label-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 2px; border: 0; background: none; color: var(--text); font: inherit; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; white-space: nowrap; }
+      .label-btn:hover { color: var(--text-muted); }
+      .label-btn .chev { color: var(--text-muted); }
+      .acts { display: flex; gap: 16px; margin-inline-start: auto; }
+      .time-g { color: var(--text); font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
+      .time-g.empty { color: var(--text-faint); }
+
+      /* Colour variants of E. Move/Split/Remove are told apart by data-tip / aria-label. */
+      .e1 .icon[aria-label^="Remove"] { color: var(--error); border-color: color-mix(in srgb, var(--error) 60%, transparent); }
+      .e2 .icon[aria-label^="Move"] { color: #7cb7ff; border-color: #3d6fa8; }
+      .e2 .icon[aria-label^="Split"] { color: #b9a2ff; border-color: #6a54b0; }
+      .e2 .icon[aria-label^="Remove"] { color: var(--error); border-color: color-mix(in srgb, var(--error) 60%, transparent); }
+      .e2 .field-btn:not(.empty) { color: #7cb7ff; border-color: #3d6fa8; }
+      .e3 .icon { color: #d4ff3a; border-color: #6f8a1c; }
+      .e3 .icon[aria-label^="Remove"] { color: var(--error); border-color: color-mix(in srgb, var(--error) 60%, transparent); }
+      .e3 .field-btn:not(.empty) { color: #d4ff3a; border-color: #6f8a1c; }
+      .e3 .btn:not(.icon) svg { color: #d4ff3a; }
+    
+      .panel { border: 1px solid var(--border); background: var(--surface); }
+      .ph { padding: 14px 16px; background: var(--panel-header-bg); color: var(--text-muted); font-size: 0.75rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }
+      .pb { display: grid; gap: 10px; padding: 16px; }
+      .grid { display: grid; grid-template-columns: 14rem 9rem 9rem; gap: 8px 12px; align-items: end; }
+      .phone .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .phone .grid .date, .phone .grid.checks .span2 { grid-column: 1 / -1; }
+      .grid.checks { align-items: start; }
+      .span2 { grid-column: span 2; }
+      .grid.two { grid-template-columns: 14rem 19rem; align-items: start; gap: 12px 24px; }
+      .phone .grid.two { grid-template-columns: 1fr; }
+      .f { display: grid; gap: 4px; color: var(--text-muted); font-size: 0.8125rem; }
+      .f .input { width: 100%; min-height: 44px; padding: 8px 10px; font-size: 0.9375rem; box-sizing: border-box; }
+      .f .input:disabled { opacity: 0.4; }
+      .f.nolabel span { display: none; }
+      .chk { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; color: var(--text); font-size: 0.875rem; }
+      .chk input { width: 18px; height: 18px; accent-color: var(--text); }
+      .hint { margin: 0; color: var(--text-muted); font-size: 0.875rem; }
+      .col { display: grid; gap: 8px; align-content: start; }
+      .lbl { color: var(--text-muted); font-size: 0.8125rem; }
+      .seg { display: inline-flex; width: max-content; border: 1px solid var(--border-strong); }
+      .seg button { min-height: 40px; padding: 0 12px; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 0.875rem; font-weight: 600; }
+      .seg button.on { background: var(--text); color: var(--bg); }
+      .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 9rem)); gap: 12px; }
+      .phone .pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .state { margin: 14px 0 6px; color: var(--text-quiet); font-size: 0.75rem; }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <h1>Date &amp; time</h1>
+      <p>Three layouts, each shown confirmed and not confirmed, on desktop and a 360 px phone. All fields are native: the system date and time pickers open on tap. Labels always sit above their field.</p>
+      <section class="option" aria-labelledby="d1"><h2 id="d1">D1 · Fields always there, with a “not confirmed” tick</h2><p>Date, Starts and Ends sit on one row. A tick under each part (date, hours) greys its fields out when it isn’t confirmed. Always the same layout, nothing appears or disappears.</p><div class="frames"><div class="frame desk"><span>Desktop</span><p class="state">Confirmed</p><div class="panel"><div class="ph">Date &amp; time</div><div class="pb"><div class="grid"><label class="f date"><span>Date</span><input class="input" type="date" value="2026-12-01"></label><label class="f "><span>Starts</span><input class="input" type="time" value="22:00"></label><label class="f "><span>Ends</span><input class="input" type="time" value="04:00"></label></div><div class="grid checks"><div class="date"><label class="chk"><input type="checkbox"> Date not confirmed yet</label></div><div class="span2"><label class="chk"><input type="checkbox"> Hours not confirmed yet</label></div></div><p class="hint">The event can end the following day.</p></div></div><p class="state">Not confirmed yet</p><div class="panel"><div class="ph">Date &amp; time</div><div class="pb"><div class="grid"><label class="f date"><span>Date</span><input class="input" type="date" value="" disabled></label><label class="f "><span>Starts</span><input class="input" type="time" value="" disabled></label><label class="f "><span>Ends</span><input class="input" type="time" value="" disabled></label></div><div class="grid checks"><div class="date"><label class="chk"><input type="checkbox" checked> Date not confirmed yet</label></div><div class="span2"><label class="chk"><input type="checkbox" checked> Hours not confirmed yet</label></div></div></div></div></div><div class="frame phone"><span>Phone · 360 px</span><p class="state">Confirmed</p><div class="panel"><div class="ph">Date &amp; time</div><div class="pb"><div class="grid"><label class="f date"><span>Date</span><input class="input" type="date" value="2026-12-01"></label><label class="f "><span>Starts</span><input class="input" type="time" value="22:00"></label><label class="f "><span>Ends</span><input class="input" type="time" value="04:00"></label></div><div class="grid checks"><div class="date"><label class="chk"><input type="checkbox"> Date not confirmed yet</label></div><div class="span2"><label class="chk"><input type="checkbox"> Hours not confirmed yet</label></div></div><p class="hint">The event can end the following day.</p></div></div><p class="state">Not confirmed yet</p><div class="panel"><div class="ph">Date &amp; time</div><div class="pb"><div class="grid"><label class="f date"><span>Date</span><input class="input" type="date" value="" disabled></label><label class="f "><span>Starts</span><input class="input" type="time" value="" disabled></label><label class="f "><span>Ends</span><input class="input" type="time" value="" disabled></label></div><div class="grid checks"><div class="date"><label class="chk"><input type="checkbox" checked> Date not confirmed yet</label></div><div class="span2"><label class="chk"><input type="checkbox" checked> Hours not confirmed yet</label></div></div></div></div></div></div></section>
+      <section class="option" aria-labelledby="d2"><h2 id="d2">D2 · Choose first, then fill</h2><p>Each part starts with a two-option switch, Not confirmed yet or Set. Choosing Set shows its fields underneath. Closest to today, but the switch is a visible button pair instead of a list.</p><div class="frames"><div class="frame desk"><span>Desktop</span><p class="state">Confirmed</p><div class="panel"><div class="ph">Date &amp; time</div><div class="pb"><div class="grid two"><div class="col"><span class="lbl">Date</span><div class="seg" role="group" aria-label="Date"><button aria-pressed="false">Not confirmed yet</button><button class="on" aria-pressed="true">Set date</button></div><label class="f nolabel"><span></span><input class="input" type="date" value="2026-12-01"></label></div><div class="col"><span class="lbl">Event hours</span><div class="seg" role="group" aria-label="Hours"><button aria-pressed="false">Not confirmed yet</button><button class="on" aria-pressed="true">Set hours</button></div><div class="pair"><label class="f "><span>Starts</span><input class="input" type="time" value="22:00"></label><label class="f "><span>Ends</span><input class="input" type="time" value="04:00"></label></div></div></div></div></div><p class="state">Not confirmed yet</p><div class="panel"><div class="ph">Date &amp; time</div><div class="pb"><div class="grid two"><div class="col"><span class="lbl">Date</span><div class="seg" role="group" aria-label="Date"><button class="on" aria-pressed="true">Not confirmed yet</button><button aria-pressed="false">Set date</button></div></div><div class="col"><span class="lbl">Event hours</span><div class="seg" role="group" aria-label="Hours"><button class="on" aria-pressed="true">Not confirmed yet</button><button aria-pressed="false">Set hours</button></div></div></div></div></div></div><div class="frame phone"><span>Phone · 360 px</span><p class="state">Confirmed</p><div class="panel"><div class="ph">Date &amp; time</div><div class="pb"><div class="grid two"><div class="col"><span class="lbl">Date</span><div class="seg" role="group" aria-label="Date"><button aria-pressed="false">Not confirmed yet</button><button class="on" aria-pressed="true">Set date</button></div><label class="f nolabel"><span></span><input class="input" type="date" value="2026-12-01"></label></div><div class="col"><span class="lbl">Event hours</span><div class="seg" role="group" aria-label="Hours"><button aria-pressed="false">Not confirmed yet</button><button class="on" aria-pressed="true">Set hours</button></div><div class="pair"><label class="f "><span>Starts</span><input class="input" type="time" value="22:00"></label><label class="f "><span>Ends</span><input class="input" type="time" value="04:00"></label></div></div></div></div></div><p class="state">Not confirmed yet</p><div class="panel"><div class="ph">Date &amp; time</div><div class="pb"><div class="grid two"><div class="col"><span class="lbl">Date</span><div class="seg" role="group" aria-label="Date"><button class="on" aria-pressed="true">Not confirmed yet</button><button aria-pressed="false">Set date</button></div></div><div class="col"><span class="lbl">Event hours</span><div class="seg" role="group" aria-label="Hours"><button class="on" aria-pressed="true">Not confirmed yet</button><button aria-pressed="false">Set hours</button></div></div></div></div></div></div></div></section>
+      <section class="option" aria-labelledby="d3"><h2 id="d3">D3 · Just the fields, empty means not confirmed</h2><p>Only Date, Starts and Ends on one row, with one line of help: leave a field empty if it isn’t confirmed yet. No switches or ticks; Review shows TBC for anything left empty.</p><div class="frames"><div class="frame desk"><span>Desktop</span><p class="state">Confirmed</p><div class="panel"><div class="ph">Date &amp; time</div><div class="pb"><div class="grid"><label class="f date"><span>Date</span><input class="input" type="date" value="2026-12-01"></label><label class="f "><span>Starts</span><input class="input" type="time" value="22:00"></label><label class="f "><span>Ends</span><input class="input" type="time" value="04:00"></label></div><p class="hint">Leave any of these empty if it isn’t confirmed yet. The event can end the following day.</p></div></div><p class="state">Not confirmed yet</p><div class="panel"><div class="ph">Date &amp; time</div><div class="pb"><div class="grid"><label class="f date"><span>Date</span><input class="input" type="date" value=""></label><label class="f "><span>Starts</span><input class="input" type="time" value=""></label><label class="f "><span>Ends</span><input class="input" type="time" value=""></label></div><p class="hint">Leave any of these empty if it isn’t confirmed yet. The event can end the following day.</p></div></div></div><div class="frame phone"><span>Phone · 360 px</span><p class="state">Confirmed</p><div class="panel"><div class="ph">Date &amp; time</div><div class="pb"><div class="grid"><label class="f date"><span>Date</span><input class="input" type="date" value="2026-12-01"></label><label class="f "><span>Starts</span><input class="input" type="time" value="22:00"></label><label class="f "><span>Ends</span><input class="input" type="time" value="04:00"></label></div><p class="hint">Leave any of these empty if it isn’t confirmed yet. The event can end the following day.</p></div></div><p class="state">Not confirmed yet</p><div class="panel"><div class="ph">Date &amp; time</div><div class="pb"><div class="grid"><label class="f date"><span>Date</span><input class="input" type="date" value=""></label><label class="f "><span>Starts</span><input class="input" type="time" value=""></label><label class="f "><span>Ends</span><input class="input" type="time" value=""></label></div><p class="hint">Leave any of these empty if it isn’t confirmed yet. The event can end the following day.</p></div></div></div></div></section>
+    </main>
+  </body>
+</html>

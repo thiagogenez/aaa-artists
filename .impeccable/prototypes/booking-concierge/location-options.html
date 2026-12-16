@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Suggestions · event identity and location</title>
+    <link rel="stylesheet" href="prototype.css" />
+    <style>
+      /* Static comparison only: same stage card, three action systems, desktop and phone width. */
+      .page { max-width: 1280px; margin: 0 auto; padding: 32px 24px 80px; }
+      .page > h1 { margin: 0 0 8px; font-size: 2rem; }
+      .page > p { margin: 0 0 32px; color: var(--text-muted); max-width: 70ch; }
+      .option { margin-bottom: 56px; padding-top: 24px; border-top: 1px solid var(--border-strong); }
+      .option h2 { margin: 0 0 4px; font-size: 1.375rem; }
+      .option > p { margin: 0 0 20px; color: var(--text-muted); max-width: 80ch; }
+      .frames { display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start; }
+      .frame { flex: 0 0 auto; }
+      .frame > span { display: block; margin-bottom: 8px; color: var(--text-quiet); font-size: 0.8125rem; }
+      .desk { width: 720px; max-width: 100%; }
+      .phone { width: 360px; }
+
+      .card { border: 1px solid var(--border); background: var(--surface); }
+      .card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 14px; }
+      .card-head strong { margin-inline-end: auto; }
+      .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px; border-top: 1px solid var(--border); }
+      .who { display: flex; align-items: center; gap: 12px; flex: 1 1 max-content; min-width: 0; }
+      .faces { display: flex; flex-shrink: 0; }
+      .faces img { width: 40px; height: 40px; }
+      .faces img + img { margin-inline-start: -14px; outline: 2px solid var(--surface); }
+      .phone .faces img { width: 32px; height: 32px; }
+      .phone .faces img + img { margin-inline-start: -12px; }
+      .text { display: grid; gap: 4px; min-width: 0; }
+      .text b { font-size: 1rem; }
+      .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+      .foot { display: flex; flex-wrap: wrap; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--border); }
+      .below { display: flex; gap: 10px; margin-top: 14px; }
+      svg { flex-shrink: 0; }
+
+      /* Shared button tiers */
+      .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid var(--border-strong); background: transparent; color: var(--text); font: inherit; font-size: 0.9375rem; font-weight: 600; white-space: nowrap; }
+      .btn:hover { border-color: var(--text); }
+      .btn.primary { border-color: var(--action); background: var(--action); color: var(--action-text); }
+
+      /* D: time is a field; every other row action lives in one menu */
+      .field-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; font-size: 0.9375rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .field-btn.empty { color: var(--text-faint); }
+      .more { width: 44px; min-height: 44px; padding: 0; }
+      .menu-wrap { position: relative; }
+      .menu { position: absolute; z-index: 2; top: calc(100% + 4px); right: 0; min-width: 200px; margin: 0; padding: 4px 0; list-style: none; border: 1px solid var(--border-strong); background: var(--surface-active); }
+      .menu li button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 0 14px; border: 0; background: none; color: var(--text); font: inherit; font-size: 0.9375rem; text-align: start; }
+      .menu li button:hover { background: var(--selected-surface); }
+      .menu .danger { color: var(--error); }
+      .menu hr { margin: 4px 0; border: 0; border-top: 1px solid var(--border); }
+
+      /* E: time is a field; each row action is a square icon button with a tooltip label */
+      .icon { width: 44px; min-height: 44px; padding: 0; }
+      .icon[data-tip] { position: relative; }
+      .icon[data-tip]:hover::after, .icon[data-tip]:focus-visible::after { content: attr(data-tip); position: absolute; z-index: 2; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); padding: 4px 8px; background: var(--text); color: var(--bg); font-size: 0.8125rem; font-weight: 600; white-space: nowrap; }
+      .tip-shown::after { content: attr(data-tip); position: absolute; z-index: 2; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); padding: 4px 8px; background: var(--text); color: var(--bg); font-size: 0.8125rem; font-weight: 600; white-space: nowrap; }
+
+      /* G: typographic tiers; in-row actions are small uppercase labels like the panel titles */
+      .label-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 2px; border: 0; background: none; color: var(--text); font: inherit; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; white-space: nowrap; }
+      .label-btn:hover { color: var(--text-muted); }
+      .label-btn .chev { color: var(--text-muted); }
+      .acts { display: flex; gap: 16px; margin-inline-start: auto; }
+      .time-g { color: var(--text); font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
+      .time-g.empty { color: var(--text-faint); }
+
+      /* Colour variants of E. Move/Split/Remove are told apart by data-tip / aria-label. */
+      .e1 .icon[aria-label^="Remove"] { color: var(--error); border-color: color-mix(in srgb, var(--error) 60%, transparent); }
+      .e2 .icon[aria-label^="Move"] { color: #7cb7ff; border-color: #3d6fa8; }
+      .e2 .icon[aria-label^="Split"] { color: #b9a2ff; border-color: #6a54b0; }
+      .e2 .icon[aria-label^="Remove"] { color: var(--error); border-color: color-mix(in srgb, var(--error) 60%, transparent); }
+      .e2 .field-btn:not(.empty) { color: #7cb7ff; border-color: #3d6fa8; }
+      .e3 .icon { color: #d4ff3a; border-color: #6f8a1c; }
+      .e3 .icon[aria-label^="Remove"] { color: var(--error); border-color: color-mix(in srgb, var(--error) 60%, transparent); }
+      .e3 .field-btn:not(.empty) { color: #d4ff3a; border-color: #6f8a1c; }
+      .e3 .btn:not(.icon) svg { color: #d4ff3a; }
+    
+      .panel { border: 1px solid var(--border); background: var(--surface); margin-bottom: 14px; }
+      .ph { padding: 14px 16px; background: var(--panel-header-bg); color: var(--text-muted); font-size: 0.75rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }
+      .pb { display: grid; gap: 14px; padding: 16px; }
+      .g { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+      .phone .g { grid-template-columns: 1fr; }
+      .full { grid-column: 1 / -1; }
+      .f { display: grid; gap: 6px; color: var(--text-muted); font-size: 0.875rem; font-weight: 600; }
+      .f .input, .f .select { width: 100%; min-height: 44px; padding: 8px 12px; font-size: 0.9375rem; font-weight: 400; box-sizing: border-box; }
+      .f textarea.input { min-height: 64px; }
+      .hint { margin: 0; color: var(--text-muted); font-size: 0.875rem; }
+      .lead { color: var(--text); }
+      .more-btn { justify-self: start; }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <h1>Event identity and Location</h1>
+      <p>Today every field here is already optional, but nothing says so, and the lists read “Select type…”, which looks required. All three options use the D3 rule from Date &amp; time: empty means not decided yet. “Other artists on the bill” comes back as agreed in Q13. Country and City get the live site’s search when the form moves to React.</p>
+      <section class="option" aria-labelledby="l1"><h2 id="l1">L1 · Same panels, D3 rule written in each</h2><p>The two panels stay. Each ends with “Leave anything empty that isn’t decided yet.” The lists start at “Not decided yet” instead of “Select…”. Smallest change.</p><div class="frames"><div class="frame desk"><span>Desktop · now</span><div class="panel"><div class="ph">Event identity</div><div class="pb"><div class="g"><label class="f full"><span>Event name</span><input class="input" placeholder="e.g. Saturday Sessions"></label><label class="f "><span>Event type</span><select class="select"><option>Select type…</option><option>Club Night</option><option>Festival</option><option>Open Air / Day Party</option><option>Other</option></select></label><label class="f "><span>Ticketing</span><select class="select"><option>Select…</option><option>Ticketed</option><option>Free entry</option><option>Private / guestlist</option></select></label></div></div></div><div class="panel"><div class="ph">Location</div><div class="pb"><div class="g"><label class="f full"><span>Venue / location name</span><input class="input" placeholder="e.g. Fabric"></label><label class="f "><span>City</span><input class="input" placeholder="City"></label><label class="f "><span>Country</span><input class="input" placeholder="e.g. Germany"></label></div></div></div></div><div class="frame desk"><span>Desktop</span><div class="panel"><div class="ph">Event identity</div><div class="pb"><div class="g"><label class="f full"><span>Event name</span><input class="input" placeholder="e.g. Saturday Sessions"></label><label class="f "><span>Event type</span><select class="select"><option>Not decided yet</option><option>Club Night</option><option>Festival</option><option>Open Air / Day Party</option><option>Other</option></select></label><label class="f "><span>Ticketing</span><select class="select"><option>Not decided yet</option><option>Ticketed</option><option>Free entry</option><option>Private / guestlist</option></select></label><label class="f full"><span>Other artists on the bill</span><textarea class="input" rows="2" placeholder="Names of other acts playing, if known"></textarea></label><p class="hint full">Leave anything empty that isn’t decided yet.</p></div></div></div><div class="panel"><div class="ph">Location</div><div class="pb"><div class="g"><label class="f full"><span>Venue</span><input class="input" placeholder="e.g. Fabric"></label><label class="f "><span>Country</span><input class="input" placeholder="Country"></label><label class="f "><span>City</span><input class="input" placeholder="City"></label><p class="hint full">Leave anything empty that isn’t decided yet.</p></div></div></div></div><div class="frame phone"><span>Phone · 360 px</span><div class="panel"><div class="ph">Event identity</div><div class="pb"><div class="g"><label class="f full"><span>Event name</span><input class="input" placeholder="e.g. Saturday Sessions"></label><label class="f "><span>Event type</span><select class="select"><option>Not decided yet</option><option>Club Night</option><option>Festival</option><option>Open Air / Day Party</option><option>Other</option></select></label><label class="f "><span>Ticketing</span><select class="select"><option>Not decided yet</option><option>Ticketed</option><option>Free entry</option><option>Private / guestlist</option></select></label><label class="f full"><span>Other artists on the bill</span><textarea class="input" rows="2" placeholder="Names of other acts playing, if known"></textarea></label><p class="hint full">Leave anything empty that isn’t decided yet.</p></div></div></div><div class="panel"><div class="ph">Location</div><div class="pb"><div class="g"><label class="f full"><span>Venue</span><input class="input" placeholder="e.g. Fabric"></label><label class="f "><span>Country</span><input class="input" placeholder="Country"></label><label class="f "><span>City</span><input class="input" placeholder="City"></label><p class="hint full">Leave anything empty that isn’t decided yet.</p></div></div></div></div></div></section>
+      <section class="option" aria-labelledby="l2"><h2 id="l2">L2 · One panel, “About the event”</h2><p>Identity and location merge into one panel that opens with “Everything here is optional. Fill in what you know.” Country and City come first because they decide travel and fees; Country comes before City because the city list depends on it. One panel less on the Event step.</p><div class="frames"><div class="frame desk"><span>Desktop</span><div class="panel"><div class="ph">About the event</div><div class="pb"><p class="hint full lead">Everything here is optional. Fill in what you know.</p><div class="g"><label class="f "><span>Country</span><input class="input" placeholder="Country"></label><label class="f "><span>City</span><input class="input" placeholder="City"></label><label class="f "><span>Venue</span><input class="input" placeholder="e.g. Fabric"></label><label class="f "><span>Event name</span><input class="input" placeholder="e.g. Saturday Sessions"></label><label class="f "><span>Event type</span><select class="select"><option>Not decided yet</option><option>Club Night</option><option>Festival</option><option>Open Air / Day Party</option><option>Other</option></select></label><label class="f "><span>Ticketing</span><select class="select"><option>Not decided yet</option><option>Ticketed</option><option>Free entry</option><option>Private / guestlist</option></select></label><label class="f full"><span>Other artists on the bill</span><textarea class="input" rows="2" placeholder="Names of other acts playing, if known"></textarea></label></div></div></div></div><div class="frame phone"><span>Phone · 360 px</span><div class="panel"><div class="ph">About the event</div><div class="pb"><p class="hint full lead">Everything here is optional. Fill in what you know.</p><div class="g"><label class="f "><span>Country</span><input class="input" placeholder="Country"></label><label class="f "><span>City</span><input class="input" placeholder="City"></label><label class="f "><span>Venue</span><input class="input" placeholder="e.g. Fabric"></label><label class="f "><span>Event name</span><input class="input" placeholder="e.g. Saturday Sessions"></label><label class="f "><span>Event type</span><select class="select"><option>Not decided yet</option><option>Club Night</option><option>Festival</option><option>Open Air / Day Party</option><option>Other</option></select></label><label class="f "><span>Ticketing</span><select class="select"><option>Not decided yet</option><option>Ticketed</option><option>Free entry</option><option>Private / guestlist</option></select></label><label class="f full"><span>Other artists on the bill</span><textarea class="input" rows="2" placeholder="Names of other acts playing, if known"></textarea></label></div></div></div></div></div></section>
+      <section class="option" aria-labelledby="l3"><h2 id="l3">L3 · Only where, the rest on request</h2><p>Only Country and City show by default, with the D3 line. “Add venue, event name and more” reveals the other fields for organisers who have them. The shortest Event step; details are one tap away.</p><div class="frames"><div class="frame desk"><span>Desktop</span><div class="panel"><div class="ph">Where</div><div class="pb"><div class="g"><label class="f "><span>Country</span><input class="input" placeholder="Country"></label><label class="f "><span>City</span><input class="input" placeholder="City"></label><p class="hint full">Leave empty if the location isn’t decided yet.</p></div><button class="btn more-btn" type="button"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2v12M2 8h12"/></svg>Add venue, event name and more</button></div></div></div><div class="frame phone"><span>Phone · 360 px</span><div class="panel"><div class="ph">Where</div><div class="pb"><div class="g"><label class="f "><span>Country</span><input class="input" placeholder="Country"></label><label class="f "><span>City</span><input class="input" placeholder="City"></label><p class="hint full">Leave empty if the location isn’t decided yet.</p></div><button class="btn more-btn" type="button"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2v12M2 8h12"/></svg>Add venue, event name and more</button></div></div></div></div></section>
+    </main>
+  </body>
+</html>

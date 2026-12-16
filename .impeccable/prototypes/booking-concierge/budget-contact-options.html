@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Suggestions · budget and contact</title>
+    <link rel="stylesheet" href="prototype.css" />
+    <style>
+      /* Static comparison only: same stage card, three action systems, desktop and phone width. */
+      .page { max-width: 1280px; margin: 0 auto; padding: 32px 24px 80px; }
+      .page > h1 { margin: 0 0 8px; font-size: 2rem; }
+      .page > p { margin: 0 0 32px; color: var(--text-muted); max-width: 70ch; }
+      .option { margin-bottom: 56px; padding-top: 24px; border-top: 1px solid var(--border-strong); }
+      .option h2 { margin: 0 0 4px; font-size: 1.375rem; }
+      .option > p { margin: 0 0 20px; color: var(--text-muted); max-width: 80ch; }
+      .frames { display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start; }
+      .frame { flex: 0 0 auto; }
+      .frame > span { display: block; margin-bottom: 8px; color: var(--text-quiet); font-size: 0.8125rem; }
+      .desk { width: 720px; max-width: 100%; }
+      .phone { width: 360px; }
+
+      .card { border: 1px solid var(--border); background: var(--surface); }
+      .card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 14px; }
+      .card-head strong { margin-inline-end: auto; }
+      .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px; border-top: 1px solid var(--border); }
+      .who { display: flex; align-items: center; gap: 12px; flex: 1 1 max-content; min-width: 0; }
+      .faces { display: flex; flex-shrink: 0; }
+      .faces img { width: 40px; height: 40px; }
+      .faces img + img { margin-inline-start: -14px; outline: 2px solid var(--surface); }
+      .phone .faces img { width: 32px; height: 32px; }
+      .phone .faces img + img { margin-inline-start: -12px; }
+      .text { display: grid; gap: 4px; min-width: 0; }
+      .text b { font-size: 1rem; }
+      .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+      .foot { display: flex; flex-wrap: wrap; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--border); }
+      .below { display: flex; gap: 10px; margin-top: 14px; }
+      svg { flex-shrink: 0; }
+
+      /* Shared button tiers */
+      .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid var(--border-strong); background: transparent; color: var(--text); font: inherit; font-size: 0.9375rem; font-weight: 600; white-space: nowrap; }
+      .btn:hover { border-color: var(--text); }
+      .btn.primary { border-color: var(--action); background: var(--action); color: var(--action-text); }
+
+      /* D: time is a field; every other row action lives in one menu */
+      .field-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; font-size: 0.9375rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .field-btn.empty { color: var(--text-faint); }
+      .more { width: 44px; min-height: 44px; padding: 0; }
+      .menu-wrap { position: relative; }
+      .menu { position: absolute; z-index: 2; top: calc(100% + 4px); right: 0; min-width: 200px; margin: 0; padding: 4px 0; list-style: none; border: 1px solid var(--border-strong); background: var(--surface-active); }
+      .menu li button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 0 14px; border: 0; background: none; color: var(--text); font: inherit; font-size: 0.9375rem; text-align: start; }
+      .menu li button:hover { background: var(--selected-surface); }
+      .menu .danger { color: var(--error); }
+      .menu hr { margin: 4px 0; border: 0; border-top: 1px solid var(--border); }
+
+      /* E: time is a field; each row action is a square icon button with a tooltip label */
+      .icon { width: 44px; min-height: 44px; padding: 0; }
+      .icon[data-tip] { position: relative; }
+      .icon[data-tip]:hover::after, .icon[data-tip]:focus-visible::after { content: attr(data-tip); position: absolute; z-index: 2; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); padding: 4px 8px; background: var(--text); color: var(--bg); font-size: 0.8125rem; font-weight: 600; white-space: nowrap; }
+      .tip-shown::after { content: attr(data-tip); position: absolute; z-index: 2; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); padding: 4px 8px; background: var(--text); color: var(--bg); font-size: 0.8125rem; font-weight: 600; white-space: nowrap; }
+
+      /* G: typographic tiers; in-row actions are small uppercase labels like the panel titles */
+      .label-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 2px; border: 0; background: none; color: var(--text); font: inherit; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; white-space: nowrap; }
+      .label-btn:hover { color: var(--text-muted); }
+      .label-btn .chev { color: var(--text-muted); }
+      .acts { display: flex; gap: 16px; margin-inline-start: auto; }
+      .time-g { color: var(--text); font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
+      .time-g.empty { color: var(--text-faint); }
+
+      /* Colour variants of E. Move/Split/Remove are told apart by data-tip / aria-label. */
+      .e1 .icon[aria-label^="Remove"] { color: var(--error); border-color: color-mix(in srgb, var(--error) 60%, transparent); }
+      .e2 .icon[aria-label^="Move"] { color: #7cb7ff; border-color: #3d6fa8; }
+      .e2 .icon[aria-label^="Split"] { color: #b9a2ff; border-color: #6a54b0; }
+      .e2 .icon[aria-label^="Remove"] { color: var(--error); border-color: color-mix(in srgb, var(--error) 60%, transparent); }
+      .e2 .field-btn:not(.empty) { color: #7cb7ff; border-color: #3d6fa8; }
+      .e3 .icon { color: #d4ff3a; border-color: #6f8a1c; }
+      .e3 .icon[aria-label^="Remove"] { color: var(--error); border-color: color-mix(in srgb, var(--error) 60%, transparent); }
+      .e3 .field-btn:not(.empty) { color: #d4ff3a; border-color: #6f8a1c; }
+      .e3 .btn:not(.icon) svg { color: #d4ff3a; }
+    
+      .panel { border: 1px solid var(--border); background: var(--surface); margin-bottom: 14px; }
+      .ph { padding: 14px 16px; background: var(--panel-header-bg); color: var(--text-muted); font-size: 0.75rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }
+      .pb { display: grid; gap: 14px; padding: 16px; }
+      .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+      .phone .grid2 { grid-template-columns: 1fr; }
+      .f { display: grid; gap: 6px; color: var(--text-muted); font-size: 0.875rem; font-weight: 600; }
+      .f .input, .f .select { width: 100%; min-height: 44px; padding: 8px 12px; font-size: 0.9375rem; font-weight: 400; box-sizing: border-box; }
+      .f textarea.input { min-height: 80px; }
+      .phone-field { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); }
+      .hint { margin: 0; color: var(--text-muted); font-size: 0.875rem; }
+      .lbl { color: var(--text-muted); font-size: 0.875rem; font-weight: 600; }
+      .currency { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+      .seg { display: inline-flex; border: 1px solid var(--border-strong); }
+      .seg label { display: inline-flex; }
+      .seg input, .tile input { position: absolute; opacity: 0; pointer-events: none; }
+      .seg span { display: grid; place-items: center; min-width: 56px; min-height: 40px; padding: 0 12px; color: var(--text-muted); font-weight: 600; cursor: pointer; }
+      .seg input:checked + span { background: var(--text); color: var(--bg); }
+      .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+      .phone .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .tile { position: relative; }
+      .tile span { display: grid; place-items: center; min-height: 48px; padding: 0 8px; border: 1px solid var(--border-strong); color: var(--text); font-variant-numeric: tabular-nums; text-align: center; cursor: pointer; }
+      .tile input:checked + span { border-color: var(--text); background: var(--text); color: var(--bg); font-weight: 700; }
+      .tile.wide { grid-column: 1 / -1; }
+      .chk { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; color: var(--text); font-size: 0.9375rem; }
+      .chk input { width: 20px; height: 20px; accent-color: var(--text); }
+      .linkish { justify-self: start; min-height: 44px; padding: 0; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 0.875rem; text-decoration: underline; text-underline-offset: 3px; }
+      .linkbtn { justify-self: start; }
+      .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; }
+      .pair h3 { margin: 0 0 8px; font-size: 1rem; }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <h1>Budget and Contact</h1>
+      <p>Each step: today, the suggestion on desktop, and the suggestion on a 360 px phone. The ranges and “How did you hear” options are the ones the live form and Worker already accept.</p>
+      <section class="option" aria-labelledby="bud"><h2 id="bud">Budget</h2><p>Every range visible as a tile, one tap to choose, “Prefer to discuss” as its own full-width tile. Currency becomes a small three-way switch instead of a full-width list; in the real form it is preset from the event’s country, as the live form does.</p><div class="frames"><div class="frame desk"><span>Desktop · now</span><div class="panel"><div class="ph">Budget</div><div class="pb"><div class="grid2"><label class="f "><span>Currency</span><select class="select"><option>EUR</option><option>GBP</option><option>USD</option></select></label><label class="f "><span>Total budget</span><select class="select"><option>Select a range…</option><option>Under 1,000</option><option>1,000–2,500</option><option>2,500–5,000</option><option>5,000–10,000</option><option>10,000–25,000</option><option>25,000–50,000</option><option>50,000+</option><option>Prefer to discuss</option></select></label></div><p class="hint">Covers the artist in this enquiry. The booking team confirms final fees and availability.</p></div></div></div><div class="frame desk"><span>Desktop · suggested</span><div class="panel"><div class="ph">Budget</div><div class="pb"><div class="currency"><span class="lbl">Currency</span><div class="seg" role="radiogroup" aria-label="Currency"><label><input type="radio" name="c" checked><span>EUR</span></label><label><input type="radio" name="c"><span>GBP</span></label><label><input type="radio" name="c"><span>USD</span></label></div></div><span class="lbl">Total for all artists</span><div class="tiles" role="radiogroup" aria-label="Total budget"><label class="tile"><input type="radio" name="b"><span>Under 1,000</span></label><label class="tile"><input type="radio" name="b"><span>1,000–2,500</span></label><label class="tile"><input type="radio" name="b"><span>2,500–5,000</span></label><label class="tile"><input type="radio" name="b" checked><span>5,000–10,000</span></label><label class="tile"><input type="radio" name="b"><span>10,000–25,000</span></label><label class="tile"><input type="radio" name="b"><span>25,000–50,000</span></label><label class="tile"><input type="radio" name="b"><span>50,000+</span></label><label class="tile wide"><input type="radio" name="b"><span>Prefer to discuss</span></label></div><p class="hint">The booking team confirms final fees and availability. In the real form the currency follows the event’s country.</p></div></div></div><div class="frame phone"><span>Phone · 360 px · suggested</span><div class="panel"><div class="ph">Budget</div><div class="pb"><div class="currency"><span class="lbl">Currency</span><div class="seg" role="radiogroup" aria-label="Currency"><label><input type="radio" name="c" checked><span>EUR</span></label><label><input type="radio" name="c"><span>GBP</span></label><label><input type="radio" name="c"><span>USD</span></label></div></div><span class="lbl">Total for all artists</span><div class="tiles" role="radiogroup" aria-label="Total budget"><label class="tile"><input type="radio" name="b"><span>Under 1,000</span></label><label class="tile"><input type="radio" name="b"><span>1,000–2,500</span></label><label class="tile"><input type="radio" name="b"><span>2,500–5,000</span></label><label class="tile"><input type="radio" name="b" checked><span>5,000–10,000</span></label><label class="tile"><input type="radio" name="b"><span>10,000–25,000</span></label><label class="tile"><input type="radio" name="b"><span>25,000–50,000</span></label><label class="tile"><input type="radio" name="b"><span>50,000+</span></label><label class="tile wide"><input type="radio" name="b"><span>Prefer to discuss</span></label></div><p class="hint">The booking team confirms final fees and availability. In the real form the currency follows the event’s country.</p></div></div></div></div></section>
+      <section class="option" aria-labelledby="con"><h2 id="con">Contact</h2><p>Three short groups: You, Phone, A little more. WhatsApp becomes one tick, “This number is on WhatsApp” (the common case), with a link for a different number or @username. “How did you hear about AAA?” comes back as agreed in Q13. The real phone field (flag, country search, formatting) arrives with the React components.</p><div class="frames"><div class="frame desk"><span>Desktop · now</span><div class="panel"><div class="ph">Contact</div><div class="pb"><p class="hint">* Required</p><div class="grid2"><label class="f "><span>Your name *</span><input class="input" type="text" placeholder="Jane Smith"></label><label class="f "><span>Email address *</span><input class="input" type="email" placeholder="jane@example.com"></label></div><label class="f "><span>Company / promoter</span><input class="input" type="text" placeholder="Your venue, brand or agency"></label><label class="f"><span>Phone number</span><span class="phone-field"><select class="select"><option>Code</option></select><input class="input" placeholder="Phone number"></span></label><label class="f "><span>WhatsApp</span><select class="select"><option>Not needed</option><option>Same as phone number</option><option>Different number</option><option>Username</option></select></label><label class="f"><span>Anything else?</span><textarea class="input" rows="3"></textarea></label></div></div></div><div class="frame desk"><span>Desktop · suggested</span><div class="panel"><div class="ph">You</div><div class="pb"><p class="hint">* Required</p><div class="grid2"><label class="f "><span>Your name *</span><input class="input" type="text" placeholder="Jane Smith"></label><label class="f "><span>Email address *</span><input class="input" type="email" placeholder="jane@example.com"></label></div><label class="f "><span>Company / promoter</span><input class="input" type="text" placeholder="Your venue, brand or agency"></label></div></div><div class="panel"><div class="ph">Phone</div><div class="pb"><label class="f"><span>Phone number</span><span class="phone-field"><select class="select"><option>🇳🇱 +31</option></select><input class="input" placeholder="612 345 678"></span></label><label class="chk"><input type="checkbox" checked> This number is on WhatsApp</label><button class="btn linkbtn" type="button"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2v12M2 8h12"/></svg>Other WhatsApp number</button></div></div><div class="panel"><div class="ph">A little more</div><div class="pb"><div class="grid2"><label class="f "><span>How did you hear about AAA?</span><select class="select"><option>Choose…</option><option>Instagram</option><option>SoundCloud / YouTube</option><option>Google search</option><option>Personal referral</option><option>Booked with us before</option><option>Other</option></select></label></div><label class="f"><span>Anything else?</span><textarea class="input" rows="3" placeholder="Add context that will help the booking conversation…"></textarea></label></div></div></div><div class="frame phone"><span>Phone · 360 px · suggested</span><div class="panel"><div class="ph">You</div><div class="pb"><p class="hint">* Required</p><div class="grid2"><label class="f "><span>Your name *</span><input class="input" type="text" placeholder="Jane Smith"></label><label class="f "><span>Email address *</span><input class="input" type="email" placeholder="jane@example.com"></label></div><label class="f "><span>Company / promoter</span><input class="input" type="text" placeholder="Your venue, brand or agency"></label></div></div><div class="panel"><div class="ph">Phone</div><div class="pb"><label class="f"><span>Phone number</span><span class="phone-field"><select class="select"><option>🇳🇱 +31</option></select><input class="input" placeholder="612 345 678"></span></label><label class="chk"><input type="checkbox" checked> This number is on WhatsApp</label><button class="btn linkbtn" type="button"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2v12M2 8h12"/></svg>Other WhatsApp number</button></div></div><div class="panel"><div class="ph">A little more</div><div class="pb"><div class="grid2"><label class="f "><span>How did you hear about AAA?</span><select class="select"><option>Choose…</option><option>Instagram</option><option>SoundCloud / YouTube</option><option>Google search</option><option>Personal referral</option><option>Booked with us before</option><option>Other</option></select></label></div><label class="f"><span>Anything else?</span><textarea class="input" rows="3" placeholder="Add context that will help the booking conversation…"></textarea></label></div></div></div></div></section>
+    </main>
+  </body>
+</html>

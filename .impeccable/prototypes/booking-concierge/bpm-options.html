@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BPM options · Booking Concierge</title>
+    <link rel="stylesheet" href="prototype.css" />
+    <style>
+      /* Working comparison of three tempo controls inside the S1 Sound group. */
+      .page { max-width: 1280px; margin: 0 auto; padding: 32px 24px 80px; }
+      .page > h1 { margin: 0 0 8px; font-size: 2rem; }
+      .page > p { margin: 0 0 32px; color: var(--text-muted); max-width: 75ch; }
+      .option { margin-bottom: 48px; padding-top: 24px; border-top: 1px solid var(--border-strong); }
+      .option h2 { margin: 0 0 4px; font-size: 1.375rem; }
+      .option > p { margin: 0 0 16px; color: var(--text-muted); max-width: 80ch; }
+      .frames { display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start; }
+      .frame > span { display: block; margin-bottom: 8px; color: var(--text-quiet); font-size: 0.8125rem; }
+      .desk { width: 720px; max-width: 100%; }
+      .phone { width: 360px; }
+      .panel-in { padding: 14px; border: 1px solid var(--border); background: var(--surface-active); }
+      .group-h { margin: 0 0 8px; color: var(--text-muted); font-size: 0.75rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }
+      .fields { display: grid; grid-template-columns: repeat(4, minmax(0, 9.5rem)); gap: 8px 12px; align-items: end; }
+      .phone .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .f { display: grid; gap: 4px; color: var(--text-muted); font-size: 0.8125rem; }
+      .f .select { width: 100%; min-height: 44px; padding: 8px 10px; font-size: 0.9375rem; }
+      .wide { grid-column: span 2; }
+      [hidden] { display: none !important; }
+      .range.wide { grid-column: 1 / -1; }
+      .phone .wide { grid-column: 1 / -1; }
+
+      /* B2: two native range inputs stacked on one track */
+      .range { display: grid; gap: 6px; color: var(--text-muted); font-size: 0.8125rem; }
+      .range output { color: var(--text); font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
+      .track { position: relative; height: 44px; }
+      .track::before { content: ""; position: absolute; left: 0; right: 0; top: 21px; height: 2px; background: var(--border-strong); }
+      .fill { position: absolute; top: 20px; height: 4px; background: var(--text); }
+      .track input { position: absolute; inset: 0; width: 100%; height: 44px; margin: 0; background: none; pointer-events: none; appearance: none; -webkit-appearance: none; }
+      .track input::-webkit-slider-thumb { pointer-events: auto; -webkit-appearance: none; width: 24px; height: 24px; border: 2px solid var(--bg); border-radius: 50%; background: var(--text); cursor: grab; }
+      .track input::-moz-range-thumb { pointer-events: auto; width: 22px; height: 22px; border: 2px solid var(--bg); border-radius: 50%; background: var(--text); cursor: grab; }
+      .ticks { display: flex; justify-content: space-between; color: var(--text-quiet); font-size: 0.75rem; }
+      .any { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; color: var(--text); }
+      .any input { width: 20px; height: 20px; accent-color: var(--text); }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <h1>Tempo (BPM): three options</h1>
+      <p>Each one sits in the Sound group of S1 and works: try them. In all three a reversed range cannot happen, instead of being swapped silently as it is today.</p>
+
+      <section class="option" aria-labelledby="b1">
+        <h2 id="b1">B1 · Two lists that limit each other</h2>
+        <p>Native lists, as today. “BPM to” only offers values at or above “BPM from”, and choosing a higher “from” resets “to” to Any, so 160 → 105 cannot be chosen. Exact, accessible, and the system picker on phones.</p>
+        <div class="frames">
+          <div class="frame desk"><span>Desktop</span><div class="panel-in"><p class="group-h">Sound</p><div class="fields" data-b1>
+            <label class="f"><span>Role</span><select class="select"><option>Headline</option></select></label>
+            <label class="f"><span>Style</span><select class="select"><option>Peak-time</option></select></label>
+            <label class="f"><span>BPM from</span><select class="select" data-from></select></label>
+            <label class="f"><span>BPM to</span><select class="select" data-to></select></label></div></div></div>
+          <div class="frame phone"><span>Phone · 360 px</span><div class="panel-in"><p class="group-h">Sound</p><div class="fields" data-b1>
+            <label class="f"><span>Role</span><select class="select"><option>Headline</option></select></label>
+            <label class="f"><span>Style</span><select class="select"><option>Peak-time</option></select></label>
+            <label class="f"><span>BPM from</span><select class="select" data-from></select></label>
+            <label class="f"><span>BPM to</span><select class="select" data-to></select></label></div></div></div>
+        </div>
+      </section>
+
+      <section class="option" aria-labelledby="b2">
+        <h2 id="b2">B2 · Range slider with two handles</h2>
+        <p>One track from 100 to 180 in steps of 5, a handle for each end, and the range written above it. The handles cannot cross. “Any tempo” switches it off. Visual and quick to drag; on a phone each 5-BPM step is about 18 px, so fine-tuning takes care.</p>
+        <div class="frames">
+          <div class="frame desk"><span>Desktop</span><div class="panel-in"><p class="group-h">Sound</p><div class="fields">
+            <label class="f"><span>Role</span><select class="select"><option>Headline</option></select></label>
+            <label class="f"><span>Style</span><select class="select"><option>Peak-time</option></select></label>
+            <div class="range wide" data-b2><span>Tempo <output>125–135 BPM</output></span><div class="track"><span class="fill"></span><input type="range" min="100" max="180" step="5" value="125" aria-label="Lowest BPM"><input type="range" min="100" max="180" step="5" value="135" aria-label="Highest BPM"></div><div class="ticks"><span>100</span><span>140</span><span>180</span></div><label class="any"><input type="checkbox" data-any> Any tempo</label></div></div></div></div>
+          <div class="frame phone"><span>Phone · 360 px</span><div class="panel-in"><p class="group-h">Sound</p><div class="fields">
+            <label class="f"><span>Role</span><select class="select"><option>Headline</option></select></label>
+            <label class="f"><span>Style</span><select class="select"><option>Peak-time</option></select></label>
+            <div class="range wide" data-b2><span>Tempo <output>125–135 BPM</output></span><div class="track"><span class="fill"></span><input type="range" min="100" max="180" step="5" value="125" aria-label="Lowest BPM"><input type="range" min="100" max="180" step="5" value="135" aria-label="Highest BPM"></div><div class="ticks"><span>100</span><span>140</span><span>180</span></div><label class="any"><input type="checkbox" data-any> Any tempo</label></div></div></div></div>
+        </div>
+      </section>
+
+      <section class="option" aria-labelledby="b3">
+        <h2 id="b3">B3 · Tempo bands, with a custom range</h2>
+        <p>One list in plain words, sized to the roster’s sound: Any, Warm 120–128, Driving 128–134, Uplifting 134–140, Hard 140–150, Fast 150+, and Custom range… which shows the two limited lists from B1. Easiest for promoters who don’t think in BPM; exact numbers stay one choice away.</p>
+        <div class="frames">
+          <div class="frame desk"><span>Desktop</span><div class="panel-in"><p class="group-h">Sound</p><div class="fields" data-b3>
+            <label class="f"><span>Role</span><select class="select"><option>Headline</option></select></label>
+            <label class="f"><span>Style</span><select class="select"><option>Peak-time</option></select></label>
+            <label class="f wide"><span>Tempo</span><select class="select" data-band></select></label>
+            <label class="f" hidden><span>BPM from</span><select class="select" data-from></select></label>
+            <label class="f" hidden><span>BPM to</span><select class="select" data-to></select></label></div></div></div>
+          <div class="frame phone"><span>Phone · 360 px</span><div class="panel-in"><p class="group-h">Sound</p><div class="fields" data-b3>
+            <label class="f"><span>Role</span><select class="select"><option>Headline</option></select></label>
+            <label class="f"><span>Style</span><select class="select"><option>Peak-time</option></select></label>
+            <label class="f wide"><span>Tempo</span><select class="select" data-band></select></label>
+            <label class="f" hidden><span>BPM from</span><select class="select" data-from></select></label>
+            <label class="f" hidden><span>BPM to</span><select class="select" data-to></select></label></div></div></div>
+        </div>
+      </section>
+    </main>
+    <script>
+      const values = Array.from({ length: 17 }, (_, i) => 100 + i * 5);
+      // B1 and B3 custom: each list only offers values that keep from ≤ to.
+      function limit(fields) {
+        const from = fields.querySelector("[data-from]");
+        const to = fields.querySelector("[data-to]");
+        // "From" always lists every value; "to" lists only values at or above it, and resets
+        // to Any when a new "from" passes it.
+        const fill = () => {
+          const f = from.value;
+          const t = to.value && f && +to.value < +f ? "" : to.value;
+          from.innerHTML = '<option value="">Any</option>' + values.map((v) => `<option${String(v) === f ? " selected" : ""}>${v}</option>`).join("");
+          to.innerHTML = '<option value="">Any</option>' + values.filter((v) => !f || v >= f).map((v) => `<option${String(v) === t ? " selected" : ""}>${v}</option>`).join("");
+        };
+        from.value = ""; to.value = "";
+        from.innerHTML = '<option value="125">125</option>'; from.value = "125";
+        to.innerHTML = '<option value="135">135</option>'; to.value = "135";
+        fill();
+        from.addEventListener("change", fill);
+        to.addEventListener("change", fill);
+      }
+      document.querySelectorAll("[data-b1]").forEach(limit);
+      document.querySelectorAll("[data-b3]").forEach((fields) => {
+        limit(fields);
+        const band = fields.querySelector("[data-band]");
+        band.innerHTML = ["Any tempo", "Warm · 120–128", "Driving · 128–134", "Uplifting · 134–140", "Hard · 140–150", "Fast · 150+", "Custom range…"].map((o) => `<option>${o}</option>`).join("");
+        band.value = "Driving · 128–134";
+        band.addEventListener("change", () => {
+          const custom = band.value === "Custom range…";
+          fields.querySelectorAll("[data-from], [data-to]").forEach((s) => (s.closest("label").hidden = !custom));
+        });
+      });
+      // B2: two range inputs on one track; neither handle passes the other.
+      document.querySelectorAll("[data-b2]").forEach((box) => {
+        const [low, high] = box.querySelectorAll("input[type=range]");
+        const out = box.querySelector("output"), fill = box.querySelector(".fill"), any = box.querySelector("[data-any]");
+        const paint = (moved) => {
+          if (+low.value > +high.value) (moved === low ? (low.value = high.value) : (high.value = low.value));
+          const pct = (v) => ((v - 100) / 80) * 100;
+          fill.style.left = `${pct(low.value)}%`;
+          fill.style.width = `${pct(high.value) - pct(low.value)}%`;
+          out.textContent = any.checked ? "Any" : `${low.value}–${high.value} BPM`;
+          for (const input of [low, high]) input.disabled = any.checked;
+          box.querySelector(".track").style.opacity = any.checked ? 0.35 : 1;
+        };
+        low.addEventListener("input", () => paint(low));
+        high.addEventListener("input", () => paint(high));
+        any.addEventListener("change", () => paint());
+        paint();
+      });
+    </script>
+  </body>
+</html>
