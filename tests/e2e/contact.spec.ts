@@ -611,6 +611,53 @@ test.describe("booking concierge: stages", () => {
     await expect(page.locator('[data-venue-stage="3"] .stage-card-title')).toHaveText("Stage 3");
   });
 
+  test("adds a formed B2B whole, and its members solo, to any stage", async ({ page }) => {
+    await openContact(page);
+    for (const name of ["C-Systems", "Thiago Genez", "Mr B"]) await artistBox(page, name).check();
+    await toEvent(page);
+    await makeB2b(page, ["C-Systems", "Thiago Genez"]);
+    const duo = "C-Systems b2b Thiago Genez";
+    await page.getByRole("button", { name: "Add stage", exact: true }).click();
+    const select = stageCard(page, 2).locator(".stage-add-artist");
+    await expect(select.locator('optgroup[label="B2Bs"] option')).toHaveText([duo]);
+    await expect(select.locator('optgroup[label="Artists"] option')).toHaveText([
+      "C-Systems",
+      "Thiago Genez",
+      "Mr B",
+    ]);
+    await addToStage(page, 2, duo);
+    expect(await stageRows(page, 2)).toEqual([duo]);
+    // A B2B that clashes with itself across stages gets one notice, not one per member.
+    await setTimeOn(page, 1, duo, "22:00", "60");
+    await setTimeOn(page, 2, duo, "22:00", "60");
+    const clashes = page.locator('.stage-warnings [data-timing-kind="artist-overlap"]');
+    await expect(clashes).toHaveText([
+      `Overlapping sets ${duo}’s sets on Stage 1 and Stage 2 overlap by 60 minutes.`,
+    ]);
+
+    // C-Systems can also play solo on the stage where the duo plays; times decide clashes.
+    await addToStage(page, 2, "C-Systems");
+    expect(await stageRows(page, 2)).toEqual([duo, "C-Systems"]);
+    await setTimeOn(page, 2, "C-Systems", "22:30", "60");
+    await expect(clashes).toContainText([
+      "Overlapping sets C-Systems’s two sets on Stage 2 overlap by 30 minutes.",
+    ]);
+    await setTimeOn(page, 2, "C-Systems", "23:00", "60");
+    await expect(clashes.filter({ hasText: "two sets" })).toHaveCount(0);
+    // An artist never plays B2B with themselves: the duo and C-Systems cannot join, so neither
+    // row on Stage 2 offers a B2B.
+    await expect(stageCard(page, 2).getByRole("button", { name: /^Make a B2B with/ })).toHaveCount(
+      0
+    );
+
+    // Every member still plays elsewhere, so the B2B leaves Stage 2 whole without a Split.
+    await stageRow(page, 2, duo)
+      .getByRole("button", { name: `Remove ${duo} from this stage` })
+      .click();
+    expect(await stageRows(page, 2)).toEqual(["C-Systems"]);
+    expect(await stageRows(page, 1)).toEqual([duo, "Mr B"]);
+  });
+
   test("moves a B2B as one and opens a menu when there are several stages", async ({ page }) => {
     await openContact(page);
     for (const name of ["C-Systems", "Thiago Genez", "Mr B"]) await artistBox(page, name).check();
@@ -635,6 +682,14 @@ test.describe("booking concierge: stages", () => {
       "Move to Stage 2",
       "Move to Terrace",
     ]);
+    // The open menu can cover rows below it: Escape or a tap elsewhere closes it.
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".move-menu")).toHaveCount(0);
+    await expect(move).toBeFocused();
+    await move.click();
+    await page.locator("#stage-layout-title").click();
+    await expect(page.locator(".move-menu")).toHaveCount(0);
+    await move.click();
     await page.locator(".move-menu").getByRole("button", { name: "Move to Terrace" }).click();
     expect(await stageRows(page, 3)).toEqual([duo]);
     await expect(stageRow(page, 3, duo).locator("[data-set-summary]")).toContainText("22:00–00:30");

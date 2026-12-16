@@ -196,14 +196,12 @@ function validateBookings(value, stages) {
     // With stages, every set names one; without, none may.
     if (stages.length ? !booking.stage || booking.stage > stages.length : booking.stage)
       return null;
-    if (booking.artist) {
-      // An artist can play several stages, but once per stage.
-      const key = `${booking.stage ?? 0}:${booking.artist}`;
-      if (seen.has(key)) return null;
-      seen.add(key);
-      named.add(booking.artist);
-    }
+    if (booking.artist) named.add(booking.artist);
+    // An artist can play several sets, even on one stage, but never B2B with themselves.
     if (booking.b2b !== null) {
+      const who = booking.artist || (booking.request === null ? "" : `request ${booking.request}`);
+      if (who && seen.has(`${booking.b2b}:${who}`)) return null;
+      seen.add(`${booking.b2b}:${who}`);
       const group = groups.get(booking.b2b) ?? { size: 0, stage: booking.stage };
       // A B2B plays together, so its members share one stage.
       if (group.stage !== booking.stage) return null;
@@ -220,7 +218,7 @@ function validateBookings(value, stages) {
   return bookings;
 }
 
-function validatePayload(input) {
+export function validatePayload(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   if (input.contactToDiscuss !== undefined && typeof input.contactToDiscuss !== "boolean")
     return null;

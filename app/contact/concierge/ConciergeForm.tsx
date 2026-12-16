@@ -963,7 +963,7 @@ function ReviewStep({
                 const named = stagesNamed(state);
                 const lines = slot.sets.map((set) => {
                   const stage = stageById(state, set.stage);
-                  const act = actOf(state, set.stage, slot.id);
+                  const act = actOf(state, set.id);
                   const time = timeSummary(set);
                   return [
                     named && stage ? stageName(stage) : "",
@@ -994,23 +994,24 @@ function ReviewStep({
                       {slot.kind === "recommendation" && slot.note.trim() && (
                         <span className="review-set">{slot.note.trim()}</span>
                       )}
-                      {lines.filter(Boolean).map((line) => (
-                        <span key={line} className="review-set">
+                      {lines.filter(Boolean).map((line, lineIndex) => (
+                        // biome-ignore lint/suspicious/noArrayIndexKey: two sets can read the same
+                        <span key={lineIndex} className="review-set">
                           {line}
                         </span>
                       ))}
                       <SameNightNotice
-                        notices={notices.filter((notice) => notice.slot === slot.id)}
+                        notices={notices.filter((notice) => notice.slots?.includes(slot.id))}
                       />
                     </div>
                   </li>
                 );
               })}
             </ol>
-            {notices.some((notice) => !notice.slot) && (
+            {notices.some((notice) => !notice.slots) && (
               <div className="timing-notice">
                 {notices
-                  .filter((notice) => !notice.slot)
+                  .filter((notice) => !notice.slots)
                   .map((notice) => (
                     <p key={notice.text} data-timing-kind={notice.kind}>
                       <strong>{ADVISORY_TITLES[notice.kind]}</strong> {notice.text}
