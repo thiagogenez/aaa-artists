@@ -212,15 +212,51 @@ if (problems.length > 0) {
 
 const output = lines.join("\n");
 console.log(output);
-if (wantsPrBody) writeFileSync(prBodyPath, `${output}\n`);
+if (wantsPrBody) writeFileSync(prBodyPath, proposalBody(output, proposedCount, problems.length));
 
-// Signals to the workflow: only open a pull request when something changed.
+// Signals to the workflow: open or update the proposal only when something changed, and close
+// it on "nothing new" only when every source answered (a failing source proves nothing).
 if (process.env.GITHUB_OUTPUT) {
-  writeFileSync(process.env.GITHUB_OUTPUT, `proposed=${write ? proposedCount : 0}\n`, {
-    flag: "a",
-  });
+  writeFileSync(
+    process.env.GITHUB_OUTPUT,
+    `proposed=${write ? proposedCount : 0}\nproblems=${problems.length}\n`,
+    { flag: "a" }
+  );
 }
 
 if (!write && proposedCount > 0) {
   console.log(`\n(dry run — ${proposedCount} gig(s) would be added; re-run with --write to apply)`);
+}
+
+/**
+ * The rolling proposal's pull-request body (#223). It carries the sections every human pull
+ * request needs (scripts/validate-pr-body.mjs), so a reviewed proposal can merge as it is.
+ */
+function proposalBody(report, proposed, problemCount) {
+  const gigs = `${proposed} upcoming gig${proposed === 1 ? "" : "s"}`;
+  return `${[
+    "Refs #223",
+    "",
+    "## Change",
+    "",
+    `Proposes ${gigs} found by the scheduled event sources. This pull request is the one rolling proposal: each run replaces its branch \`bot/artist-events\` and updates this description, and a run that finds nothing new closes it.`,
+    "",
+    // One level down, so the report's headings sit inside Change.
+    report.replace(/^(#{2,}) /gm, "#$1 "),
+    "",
+    "## Verification",
+    "",
+    "- `npm run check` passed on the proposed artist data before this proposal was published.",
+    "- Review each gig against the artist's own announcement before merging.",
+    "",
+    "## Risks and limitations",
+    "",
+    "- Every gig here is a machine suggestion: confirm the date, venue and line-up, and replace a generated `eventId` with the shared one when other roster artists play the same event.",
+    "- A ticket link does not assert availability; only an explicit `ticketStatus` does.",
+    "- A pull request opened by the workflow token does not start the checks by itself; mark it ready for review or push a commit to run them.",
+    "- Pushing your own commit to this branch stops the next runs from replacing or closing it.",
+    ...(problemCount
+      ? [`- ${problemCount} source problem(s) narrowed this run; see Source problems above.`]
+      : []),
+  ].join("\n")}\n`;
 }

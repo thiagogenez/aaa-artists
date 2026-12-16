@@ -15,7 +15,7 @@ confirms.
 
 ## Non-goals
 
-- No automatic merging and no automatic production deploy. The bot opens **draft PRs** only.
+- No automatic merging and no automatic production deploy. The bot keeps **one draft PR** only.
 - No deletion or rewriting of hand-verified gigs. Proposals are **additive**; anything that
   looks like a change to an existing entry is reported for a human to judge, never applied.
 - No fabricated data. Every proposal cites its source, so it can be checked before merge.
@@ -102,16 +102,27 @@ order is refused rather than edited.
 `workflow_dispatch`. Clear of the 01:11 date-rollover rebuild, which is a *rebuild* and
 unrelated to this fetch.
 
-1. Run the orchestrator with `--write --pr-body proposal.md`.
-2. If nothing changed, stop — no empty pull requests.
-3. Otherwise run `npm run check`, then open a **draft** PR on `bot/artist-events-<date>`.
-4. If opening the draft PR fails after its branch is pushed, remove that remote branch so a
-   failed run cannot leave an orphaned proposal behind.
+There is one rolling proposal (#223): the fixed branch `bot/artist-events` and its draft PR.
+
+1. Run the orchestrator with `--write --pr-body proposal.md`. The body carries the sections
+   `scripts/validate-pr-body.mjs` requires, and the title is a Conventional Commit such as
+   `chore(events): propose 2 upcoming gigs`, so a reviewed proposal can merge as it is.
+2. If something changed, run `npm run check`, then force-push `bot/artist-events` and update
+   the open proposal's title and body, or open a **draft** PR if none is open.
+3. If nothing changed and every source answered, close the open proposal with a comment and
+   delete its branch. A run with a source problem leaves the proposal open: a failing source
+   proves nothing.
+4. If the branch's latest commit is not the bot's, someone is reviewing or fixing the
+   proposal: the run neither force-pushes nor closes it.
+5. If publishing fails after the push, remove the branch only when this run created it and no
+   PR uses it, so a failed run cannot leave an orphaned branch behind.
 
 This is the only workflow with write access (`contents: write`, `pull-requests: write`),
-scoped to pushing a branch and opening a PR. It never deploys, so `DEPLOYMENT_AUTHORITY=github`
-is unaffected: the draft PR runs the normal `checks / verify` and `checks / browser`, merging
-deploys **staging** only, and production still requires the manual dispatch.
+scoped to the proposal branch and its PR. It never deploys, so `DEPLOYMENT_AUTHORITY=github`
+is unaffected. A PR opened with the workflow's own token does not trigger other workflows, so
+the checks do not start by themselves: mark the proposal ready for review or push a commit to
+run `checks / verify` and `checks / browser`. Merging deploys **staging** only, and production
+still requires the manual dispatch.
 
 ## Secrets
 
@@ -157,7 +168,7 @@ proves the assumptions about a source's data.
 - Skiddle issued the key with a condition: *"for any commercial use of this API, please
   contact us on dev@skiddle.com … for approval before use."* Get that approval before the
   schedule runs.
-- Trigger the workflow manually once and read the draft PR before letting the cron run.
+- Trigger the workflow manually once and read the proposal before letting the cron run.
 
 ## Later
 

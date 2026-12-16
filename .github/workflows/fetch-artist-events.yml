@@ -1,12 +1,15 @@
 name: Fetch artist events
 
-# Proposes upcoming gigs for the roster from external ticketing APIs and opens a
-# DRAFT pull request for review. It never merges and never deploys: merging the
-# PR follows the normal staging-first flow, and production still requires the
-# manual "Deploy production" dispatch.
+# Proposes upcoming gigs for the roster from external ticketing APIs in ONE
+# rolling draft pull request (#223): each run force-pushes the fixed branch
+# bot/artist-events and updates the open proposal instead of opening another,
+# and a run that finds nothing new closes it. A proposal someone has pushed to is
+# left alone. It never merges and never deploys: merging follows the normal
+# staging-first flow, and production still requires the manual "Deploy
+# production" dispatch.
 #
-# This is the only workflow with write access, and it is scoped to creating a
-# branch and a pull request. Everything else stays read-only.
+# This is the only workflow with write access, and it is scoped to the proposal
+# branch and its pull request. Everything else stays read-only.
 
 on:
   schedule:
@@ -57,36 +60,81 @@ jobs:
         if: steps.propose.outputs.proposed != '0'
         run: npm run check
 
-      - name: Open a draft pull request
+      - name: Publish the rolling proposal
         if: steps.propose.outputs.proposed != '0'
         env:
           GH_TOKEN: ${{ github.token }}
           PROPOSED: ${{ steps.propose.outputs.proposed }}
         run: |
           set -euo pipefail
-          branch="bot/artist-events-$(date -u +%Y-%m-%d-%H%M)"
+          branch="bot/artist-events"
+          bot_email="41898282+github-actions[bot]@users.noreply.github.com"
+          plural="s"
+          if [ "$PROPOSED" = "1" ]; then plural=""; fi
+          title="chore(events): propose ${PROPOSED} upcoming gig${plural}"
 
+          gh auth setup-git
+          git config user.name "github-actions[bot]"
+          git config user.email "$bot_email"
+          open_pr="$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')"
+          remote_exists=false
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            remote_exists=true
+            git fetch --no-tags origin "$branch"
+            # Someone's own commit on the proposal is review work: never overwrite it.
+            if [ "$(git log -1 --format=%ae FETCH_HEAD)" != "$bot_email" ]; then
+              echo "::notice::${branch} has a commit by someone else; leaving the proposal as it is."
+              exit 0
+            fi
+          fi
+
+          # Remove the branch only if this run created it and no pull request uses it.
           cleanup_branch() {
-            echo "::warning::Pull request creation failed; removing remote branch ${branch}."
-            git push origin --delete "$branch" || true
+            if [ "$remote_exists" = false ] && [ -z "$open_pr" ]; then
+              echo "::warning::Publishing the proposal failed; removing remote branch ${branch}."
+              git push origin --delete "$branch" || true
+            fi
           }
 
           trap cleanup_branch ERR
-          gh auth setup-git
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$branch"
+          git checkout -B "$branch"
           git add data/artists
-          git commit -m "data: propose ${PROPOSED} upcoming gig(s) from event sources"
-          git push --set-upstream origin "$branch"
-          gh pr create \
-            --draft \
-            --base main \
-            --head "$branch" \
-            --title "Proposed artist events (${PROPOSED} gig(s))" \
-            --body-file proposal.md
+          git commit -m "$title"
+          git push --force origin "$branch"
+          if [ -n "$open_pr" ]; then
+            gh pr edit "$open_pr" --title "$title" --body-file proposal.md
+          else
+            gh pr create \
+              --draft \
+              --base main \
+              --head "$branch" \
+              --title "$title" \
+              --body-file proposal.md
+          fi
           trap - ERR
 
-      - name: Report when nothing changed
+      - name: Close the proposal when nothing is new
         if: steps.propose.outputs.proposed == '0'
-        run: echo "::notice::No new gigs found; no pull request opened."
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROBLEMS: ${{ steps.propose.outputs.problems }}
+        run: |
+          set -euo pipefail
+          branch="bot/artist-events"
+          open_pr="$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')"
+          if [ -z "$open_pr" ]; then
+            echo "::notice::No new gigs found and no open proposal."
+            exit 0
+          fi
+          # A failing source proves nothing, so the proposal stays open.
+          if [ "$PROBLEMS" != "0" ]; then
+            echo "::notice::No new gigs, but ${PROBLEMS} source problem(s); keeping #${open_pr} open."
+            exit 0
+          fi
+          authors="$(gh pr view "$open_pr" --json commits --jq '[.commits[].authors[].email] | unique | join(" ")')"
+          if [ "$authors" != "41898282+github-actions[bot]@users.noreply.github.com" ]; then
+            echo "::notice::#${open_pr} has commits by someone else; leaving it open."
+            exit 0
+          fi
+          gh pr close "$open_pr" --delete-branch \
+            --comment "Closed by the scheduled event fetch: every source answered and nothing new is left to propose, so these gigs are on main already or the sources no longer list them."
