@@ -244,11 +244,20 @@ button:not(:disabled) {
   max-width: 100%;
 }
 
-/* Safari gives date controls a wide intrinsic size. Let grid parents constrain
-   them so the picker stays inside the mobile form boundary. */
-input[type="date"] {
+/* Safari gives date and time controls a wide intrinsic size, and on iOS a native
+   appearance that ignores the width it is given, so they spilled out of the booking
+   form. Without that appearance they take the width of their grid cell; the value
+   stays left-aligned like every other field. */
+input[type="date"],
+input[type="time"] {
   min-width: 0;
   max-width: 100%;
+  -webkit-appearance: none;
+  appearance: none;
+}
+input[type="date"]::-webkit-date-and-time-value,
+input[type="time"]::-webkit-date-and-time-value {
+  text-align: start;
 }
 .aaa-phone-field .iti__selected-country {
   min-width: 44px;
