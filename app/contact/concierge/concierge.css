@@ -801,8 +801,14 @@ html.light .concierge {
     min-width: 0;
   }
 
+  /* #212: People expected is a list of ranges; its column fits "1,000–3,000" and the chevron. */
   .venue-field + .venue-field {
-    flex-basis: 9rem;
+    flex-basis: 10rem;
+  }
+
+  .venue-field .select {
+    padding-inline: 10px 32px;
+    background-position: right 10px center;
   }
 
   .venue-field > span {
@@ -1092,6 +1098,36 @@ html.light .concierge {
     background: var(--surface-active);
   }
 
+  /* The narrowest phones stack the stage name and its audience, each on its own line. */
+  @media (max-width: 420px) {
+    .stage-card-header .venue-field {
+      grid-column: 1 / -1;
+    }
+  }
+
+  /* On a phone the row's icons sit under the name and leave no room beside them, so the menu
+     spans the artist's row, just below it. */
+  @media (max-width: 600px) {
+    .stage-artist {
+      position: relative;
+    }
+
+    .move-wrap {
+      position: static;
+    }
+
+    .move-menu {
+      top: calc(100% - 8px);
+      right: 12px;
+      left: 12px;
+      min-width: 0;
+    }
+
+    .move-menu button {
+      white-space: normal;
+    }
+  }
+
   .move-menu button {
     min-height: 44px;
     padding: 0 14px;
@@ -1247,16 +1283,12 @@ html.light .concierge {
     padding-inline: var(--stage-inset);
   }
 
-  /* One stage until #212: no layout title or Add stage footer, so the plan pads itself. */
-  .stage-plan > .stage-cards {
+  /* A single set time has no layout title or Add stage footer, so the plan pads itself. */
+  .stage-plan.is-single > .stage-cards {
     padding-block: var(--stage-inset);
   }
 
-  .stage-plan > .removed-stage {
-    padding-top: var(--stage-inset);
-  }
-
-  .stage-plan > .stage-warnings {
+  .stage-plan.is-single > .stage-warnings {
     padding-bottom: var(--stage-inset);
   }
 
@@ -1283,7 +1315,7 @@ html.light .concierge {
   @media (max-width: 600px) {
     .stage-card-header {
       display: grid;
-      grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+      grid-template-columns: minmax(0, 1fr) 9.5rem;
       align-items: end;
     }
     .stage-card-title {

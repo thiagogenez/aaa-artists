@@ -2,6 +2,10 @@
 export const BOOKING_LIMITS = Object.freeze({
   bodyBytes: 64 * 1024,
   artists: 12,
+  // #212: stages per enquiry, and sets in total (an artist can play several stages).
+  stages: 12,
+  sets: 36,
+  stageName: 80,
   name: 100,
   email: 254,
   company: 120,

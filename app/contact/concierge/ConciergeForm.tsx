@@ -13,18 +13,27 @@ import TurnstileWidget from "../TurnstileWidget";
 import EmailField from "./EmailField";
 import EventStep from "./EventStep";
 import {
+  type Advisory,
   type Concierge,
   type ContactInfo,
   MAX_REQUESTS,
+  ADVISORY_TITLES,
   actName,
   actOf,
   addSlot,
   advisories,
   contactProblems,
   emptyConcierge,
+  eventProblem,
+  migrateDraft,
   enquiryPayload,
   recommendations,
   slotName,
+  showStagePlan,
+  stageById,
+  stageName,
+  stagesNamed,
+  stagesSummary,
   tempoSummary,
   timeSummary,
 } from "./model";
@@ -49,18 +58,14 @@ function readDraft(names: Set<string>): Concierge | null {
   try {
     const parsed = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "null") as Concierge | null;
     if (!parsed || !Array.isArray(parsed.slots)) return null;
-    const base = emptyConcierge();
-    const slots = parsed.slots.filter(
-      (slot) => slot && (slot.kind === "recommendation" || names.has(slot.artist))
-    );
-    return {
-      ...base,
-      ...parsed,
-      slots,
-      event: { ...base.event, ...parsed.event },
-      budget: { ...base.budget, ...parsed.budget },
-      contact: { ...base.contact, ...parsed.contact },
-    };
+    // Drafts saved before #212 had one set per artist; migrateDraft moves them onto a stage.
+    const draft = migrateDraft(parsed);
+    const stages = new Set(draft.stages.map((stage) => stage.id));
+    const slots = draft.slots
+      .filter((slot) => slot && (slot.kind === "recommendation" || names.has(slot.artist)))
+      .map((slot) => ({ ...slot, sets: slot.sets.filter((set) => stages.has(set.stage)) }))
+      .filter((slot) => slot.sets.length);
+    return { ...draft, slots };
   } catch {
     return null;
   }
@@ -179,6 +184,15 @@ function ConciergeSteps({
   function goTo(index: number) {
     const target = Math.max(0, Math.min(index, STEPS.length - 1));
     if (target > 0 && state.slots.length === 0) return;
+    // An empty stage is the Event step's one blocking error: stay and focus its Add artist.
+    if (target > 1 && eventProblem(state)) {
+      setStep(1);
+      history.replaceState(null, "", "#event");
+      requestAnimationFrame(() =>
+        document.querySelector<HTMLElement>('.stage-add-artist[aria-invalid="true"]')?.focus()
+      );
+      return;
+    }
     if (target > 3 && Object.keys(contactProblems(state.contact)).length) {
       setContactChecked(true);
       setStep(3);
@@ -193,7 +207,8 @@ function ConciergeSteps({
     setLastRemoval(null);
     history.pushState(null, "", `#${STEPS[target].id}`);
     requestAnimationFrame(() => {
-      window.scrollTo({ top: 0 });
+      // Instant: the page's smooth scrolling would keep it moving under the next tap.
+      window.scrollTo({ top: 0, behavior: "instant" });
       headingRef.current?.focus({ preventScroll: true });
     });
   }
@@ -548,6 +563,21 @@ function StepHeader({
 }
 
 export { StepHeader, ArrowIcon, PlusIcon };
+
+/** One artist's clashes across stages, with the prototype's same-night note (#212). */
+export function SameNightNotice({ notices }: { notices: Advisory[] }) {
+  if (!notices.length) return null;
+  return (
+    <div className="timing-notice">
+      {notices.map((notice) => (
+        <p key={notice.text} data-timing-kind={notice.kind}>
+          <strong>{ADVISORY_TITLES[notice.kind]}</strong> {notice.text}
+        </p>
+      ))}
+      <small>Based on sets taking place on the same night.</small>
+    </div>
+  );
+}
 
 export function ActionDock({
   onBack,
@@ -929,51 +959,67 @@ function ReviewStep({
           <div className="review-content">
             <ol className="review-lineup">
               {state.slots.map((slot, index) => {
-                // One line per artist, as in the prototype: B2B partners, then time and sound.
-                const act = actOf(state, slot.id);
-                const time = timeSummary(slot.set);
-                const details = [
-                  act.length > 1
-                    ? `B2B with ${actName(
-                        state,
-                        act.filter((member) => member.id !== slot.id)
-                      )}`
-                    : "",
-                  time ? `Est. ${time}` : "",
-                  slot.set.role,
-                  slot.set.style,
-                  tempoSummary(slot.set),
-                ]
-                  .filter(Boolean)
-                  .join(" · ");
+                // One line per artist, as in the prototype; one detail line per set it plays.
+                const named = stagesNamed(state);
+                const lines = slot.sets.map((set) => {
+                  const stage = stageById(state, set.stage);
+                  const act = actOf(state, set.stage, slot.id);
+                  const time = timeSummary(set);
+                  return [
+                    named && stage ? stageName(stage) : "",
+                    act.length > 1
+                      ? `B2B with ${actName(
+                          state,
+                          act.filter((entry) => entry.slot.id !== slot.id)
+                        )}`
+                      : "",
+                    time ? `Est. ${time}` : slot.sets.length > 1 ? "Time TBC" : "",
+                    set.role,
+                    set.style,
+                    tempoSummary(set),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
+                });
                 return (
                   <li key={slot.id}>
                     <span>{String(index + 1).padStart(2, "0")}</span>
-                    <strong>{slotName(state, slot)}</strong>
+                    <strong>
+                      {slotName(state, slot)}
+                      {slot.sets.length > 1 && (
+                        <small className="set-description">{slot.sets.length} sets</small>
+                      )}
+                    </strong>
                     <div>
                       {slot.kind === "recommendation" && slot.note.trim() && (
                         <span className="review-set">{slot.note.trim()}</span>
                       )}
-                      {details && <span className="review-set">{details}</span>}
+                      {lines.filter(Boolean).map((line) => (
+                        <span key={line} className="review-set">
+                          {line}
+                        </span>
+                      ))}
+                      <SameNightNotice
+                        notices={notices.filter((notice) => notice.slot === slot.id)}
+                      />
                     </div>
                   </li>
                 );
               })}
             </ol>
-            {notices.length > 0 && (
+            {notices.some((notice) => !notice.slot) && (
               <div className="timing-notice">
-                {notices.map((notice) => (
-                  <p key={notice.text} data-timing-kind={notice.kind}>
-                    <strong>
-                      {notice.kind === "overlap" ? "Overlapping sets" : "Outside event hours"}
-                    </strong>{" "}
-                    {notice.text}
-                  </p>
-                ))}
+                {notices
+                  .filter((notice) => !notice.slot)
+                  .map((notice) => (
+                    <p key={notice.text} data-timing-kind={notice.kind}>
+                      <strong>{ADVISORY_TITLES[notice.kind]}</strong> {notice.text}
+                    </p>
+                  ))}
               </div>
             )}
             <button type="button" className="undo-button review-stage-edit" onClick={() => goTo(1)}>
-              Edit set details
+              {showStagePlan(state) ? "Edit stages and set times" : "Edit set details"}
             </button>
           </div>
         </section>
@@ -1000,6 +1046,7 @@ function ReviewStep({
               <br />
               {hours}
             </p>
+            {item("Stages", stagesSummary(state), true)}
             {eventOptional.map(([label, value]) => item(label, value))}
             {missing(eventOptional, 1, "event")}
           </div>
