@@ -207,7 +207,8 @@ function ConciergeSteps({
     setLastRemoval(null);
     history.pushState(null, "", `#${STEPS[target].id}`);
     requestAnimationFrame(() => {
-      window.scrollTo({ top: 0 });
+      // Instant: the page's smooth scrolling would keep it moving under the next tap.
+      window.scrollTo({ top: 0, behavior: "instant" });
       headingRef.current?.focus({ preventScroll: true });
     });
   }

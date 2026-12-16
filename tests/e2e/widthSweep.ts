@@ -9,6 +9,10 @@ export async function sweepWidths(page: Page, label: string, scope = ".work-area
   const restore = page.viewportSize();
   for (let width = 320; width <= 1920; width += 10) {
     await page.setViewportSize({ width, height: 900 });
+    // Reduced motion still runs 0.01 ms transitions, so layout settles a frame after a resize.
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+    );
     const found = await page.evaluate(findLayoutIssues, scope);
     for (const issue of found) problems.push(`${label} @ ${width}px: ${issue}`);
   }

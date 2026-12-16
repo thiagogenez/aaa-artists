@@ -1,7 +1,11 @@
 // Booking Concierge (#107). Scenarios ported from the approved prototype's verify.mjs
-// (.impeccable/prototypes/booking-concierge); the multi-stage ones wait for #212.
+// (.impeccable/prototypes/booking-concierge), stages included (#212).
 import { expect, test, type Locator, type Page } from "playwright/test";
 import { summarise, sweepWidths } from "./widthSweep";
+
+// The site scrolls smoothly; on Linux WebKit a click could land while the page still moved and
+// be lost. These tests are about the form, so they run with reduced motion.
+test.use({ contextOptions: { reducedMotion: "reduce" } });
 
 const DRAFT_KEY = "aaa-booking-draft-v2";
 
