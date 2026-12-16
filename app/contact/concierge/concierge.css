@@ -1381,6 +1381,15 @@ html.light .concierge {
     font-weight: 700;
   }
 
+  /* Overlapping sets cannot happen as planned, so they read as errors; the rest stay advice. */
+  .timing-notice:has([data-timing-kind$="overlap"]) {
+    border-inline-start-color: var(--error);
+  }
+
+  .timing-notice [data-timing-kind$="overlap"] strong {
+    color: var(--error);
+  }
+
   .timing-notice small {
     color: var(--text-muted);
   }

@@ -4,7 +4,7 @@
 // stage plan. Each stage card lists its acts with Set details, B2B, Move and Remove; stages can
 // be added, named, given an expected audience and removed with Undo.
 import Image from "next/image";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   BPM_VALUES,
   CAPACITY_RANGES,
@@ -30,11 +30,13 @@ import {
   addStage,
   addToStage,
   advisories,
+  b2bOptions,
   canAddStage,
+  canPlayTogether,
+  canRemoveFromStage,
   currencyForCountry,
   joinActs,
   lengthLabel,
-  missingFromStage,
   moveAct,
   moveTargets,
   removeFromStage,
@@ -110,7 +112,7 @@ function IconButton({
   );
 }
 
-const rowKey = (stage: number, slotId: number) => `${stage}-${slotId}`;
+const rowKey = (setId: number) => `set-${setId}`;
 
 /** Focus an element after React has rendered the change that creates it. */
 function focusSoon(selector: string) {
@@ -119,6 +121,7 @@ function focusSoon(selector: string) {
 
 export default function EventStep({ state, setState, headingRef, roster, onBack, onNext }: Props) {
   const [detailsOpen, setDetailsOpen] = useState<string | null>(null);
+  // Leads are the first set of each chosen act.
   const [picking, setPicking] = useState<{ stage: number; leads: number[] } | null>(null);
   const [moveMenu, setMoveMenu] = useState<string | null>(null);
   const [undo, setUndo] = useState<{ previous: Concierge; text: string } | null>(null);
@@ -132,6 +135,25 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
   const notices = advisories(state);
   const portrait = (name: string) => roster.find((artist) => artist.name === name)?.image;
 
+  // An open Move menu can cover the rows below it, so a tap elsewhere or Escape closes it.
+  useEffect(() => {
+    if (!moveMenu) return;
+    const outside = (event: PointerEvent) => {
+      if (!(event.target as Element).closest?.(".move-wrap")) setMoveMenu(null);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setMoveMenu(null);
+      document.querySelector<HTMLElement>(`[aria-controls="move-menu-${moveMenu}"]`)?.focus();
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [moveMenu]);
+
   // Every structural change closes menus and selection, like the prototype's changeStagePlan.
   function change(next: (current: Concierge) => Concierge, undoText = "") {
     setUndo(undoText ? { previous: state, text: undoText } : null);
@@ -140,8 +162,8 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
     setMoveMenu(null);
   }
 
-  function join(stage: number, leads: number[]) {
-    change((current) => joinActs(current, stage, leads));
+  function join(leads: number[]) {
+    change((current) => joinActs(current, leads));
   }
 
   function renderFaces(act: Act) {
@@ -162,15 +184,21 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
     );
   }
 
-  function renderRow(stage: Stage, act: Act, pickable: boolean) {
+  function renderRow(stage: Stage, act: Act, stageActs: Act[]) {
     const lead = act[0];
-    const key = rowKey(stage.id, lead.slot.id);
+    const key = rowKey(lead.set.id);
     const name = actName(state, act);
     const open = detailsOpen === key;
-    const picked = picking?.stage === stage.id && picking.leads.includes(lead.slot.id);
+    const picked = picking?.stage === stage.id && picking.leads.includes(lead.set.id);
     const selecting = picking?.stage === stage.id;
+    // An artist never plays B2B with themselves: only acts without a shared artist can join.
+    const others = stageActs.filter((other) => other !== act && canPlayTogether(act, other));
+    const pickedActs = selecting
+      ? stageActs.filter((other) => picking.leads.includes(other[0].set.id) && other !== act)
+      : [];
+    const selectable = picked || pickedActs.every((other) => canPlayTogether(act, other));
     const parts = summaryParts(act);
-    const targets = multiple ? moveTargets(state, stage.id, act) : [];
+    const targets = multiple ? moveTargets(state, stage.id) : [];
     const menuOpen = moveMenu === key;
     return (
       <li
@@ -185,14 +213,15 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
               className="b2b-check"
               aria-label={`Select ${name} for the B2B`}
               checked={picked}
+              disabled={!selectable}
               onChange={(eventChange) =>
                 setPicking((current) =>
                   current
                     ? {
                         ...current,
                         leads: eventChange.target.checked
-                          ? [...current.leads, lead.slot.id]
-                          : current.leads.filter((id) => id !== lead.slot.id),
+                          ? [...current.leads, lead.set.id]
+                          : current.leads.filter((id) => id !== lead.set.id),
                       }
                     : current
                 )
@@ -223,13 +252,13 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
                 setMoveMenu(null);
               }}
             />
-            {pickable && (
+            {others.length > 0 && (
               <IconButton
                 label={`Make a B2B with ${name}`}
                 tip="Make a B2B"
                 icon="merge"
                 onClick={() => {
-                  setPicking({ stage: stage.id, leads: [lead.slot.id] });
+                  setPicking({ stage: stage.id, leads: [lead.set.id] });
                   setDetailsOpen(null);
                   setMoveMenu(null);
                 }}
@@ -255,8 +284,8 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
                   })}
                   onClick={() => {
                     if (targets.length === 1) {
-                      change((current) => moveAct(current, stage.id, lead.slot.id, targets[0].id));
-                      focusSoon(`[data-row="${rowKey(targets[0].id, lead.slot.id)}"] .icon-button`);
+                      change((current) => moveAct(current, lead.set.id, targets[0].id));
+                      focusSoon(`[data-row="${key}"] .icon-button`);
                     } else setMoveMenu(menuOpen ? null : key);
                   }}
                 />
@@ -267,8 +296,8 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
                         key={target.id}
                         type="button"
                         onClick={() => {
-                          change((current) => moveAct(current, stage.id, lead.slot.id, target.id));
-                          focusSoon(`[data-row="${rowKey(target.id, lead.slot.id)}"] .icon-button`);
+                          change((current) => moveAct(current, lead.set.id, target.id));
+                          focusSoon(`[data-row="${key}"] .icon-button`);
                         }}
                       >
                         Move to {stageName(target)}
@@ -285,20 +314,20 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
                 icon="split"
                 onClick={() =>
                   change(
-                    (current) => splitAct(current, stage.id, lead.slot.id),
+                    (current) => splitAct(current, lead.set.id),
                     `${name} split into separate sets.`
                   )
                 }
               />
             )}
-            {act.length === 1 && lead.slot.sets.length > 1 && (
+            {canRemoveFromStage(act) && (
               <IconButton
                 label={`Remove ${name} from this stage`}
                 tip="Remove from this stage"
                 icon="remove"
                 danger
                 onClick={() => {
-                  change((current) => removeFromStage(current, stage.id, lead.slot.id));
+                  change((current) => removeFromStage(current, lead.set.id));
                   focusSoon(`[data-venue-stage="${stage.id}"] .stage-add-artist`);
                 }}
               />
@@ -320,9 +349,7 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
             act={act}
             idPrefix={key}
             name={name}
-            onChange={(update) =>
-              setState((current) => updateSet(current, stage.id, lead.slot.id, update))
-            }
+            onChange={(update) => setState((current) => updateSet(current, lead.set.id, update))}
             slotLabel={(slot) => slotName(state, slot)}
             onNote={(slotId, note) =>
               setState((current) => ({
@@ -339,13 +366,17 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
 
   function renderStageCard(stage: Stage, index: number) {
     const stageActs = acts(state, stage.id);
-    const pickable = stageActs.length > 1;
-    const missing = multiple ? missingFromStage(state, stage.id) : [];
+    const b2bs = plan ? b2bOptions(state) : [];
+    const artistOptions = state.slots.map((slot) => (
+      <option key={slot.id} value={slot.id}>
+        {slotName(state, slot)}
+      </option>
+    ));
     const isEmpty = empty.has(stage.id);
     const title = `stage-title-${stage.id}`;
     const selecting = picking?.stage === stage.id;
     const chosen = selecting
-      ? stageActs.filter((act) => picking.leads.includes(act[0].slot.id))
+      ? stageActs.filter((act) => picking.leads.includes(act[0].set.id))
       : [];
     return (
       <section
@@ -422,7 +453,7 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
         )}
         {stageActs.length > 0 && (
           <ul className="stage-artists">
-            {stageActs.map((act) => renderRow(stage, act, pickable))}
+            {stageActs.map((act) => renderRow(stage, act, stageActs))}
           </ul>
         )}
         {selecting && (
@@ -437,7 +468,7 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
               type="button"
               className="button button-primary"
               disabled={chosen.length < 2}
-              onClick={() => join(stage.id, picking.leads)}
+              onClick={() => join(picking.leads)}
             >
               Make B2B
             </button>
@@ -446,7 +477,7 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
             </button>
           </div>
         )}
-        {missing.length > 0 && (
+        {plan && (
           <div className="stage-add">
             <span className="stage-pick">
               <select
@@ -460,25 +491,39 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
                 }
               >
                 <option value="">Add artist…</option>
-                {missing.map((slot) => (
-                  <option key={slot.id} value={slot.id}>
-                    {slotName(state, slot)}
-                  </option>
-                ))}
+                {b2bs.length > 0 ? (
+                  <>
+                    <optgroup label="B2Bs">
+                      {b2bs.map((members) => (
+                        <option
+                          key={members.map((slot) => slot.id).join()}
+                          value={members.map((slot) => slot.id).join()}
+                        >
+                          {members.map((slot) => slotName(state, slot)).join(" b2b ")}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Artists">{artistOptions}</optgroup>
+                  </>
+                ) : (
+                  artistOptions
+                )}
               </select>
               <button
                 type="button"
                 className="button"
                 aria-label={`Add the chosen artist to ${stageName(stage)}`}
                 onClick={() => {
-                  const slotId = Number(choice[stage.id]);
+                  const slotIds = (choice[stage.id] ?? "").split(",").filter(Boolean).map(Number);
+                  const slotId = slotIds[0];
                   if (!slotId) {
                     focusSoon(`[data-venue-stage="${stage.id}"] .stage-add-artist`);
                     return;
                   }
-                  change((current) => addToStage(current, stage.id, slotId));
+                  const added = state.nextSet;
+                  change((current) => addToStage(current, stage.id, slotIds));
                   setChoice((current) => ({ ...current, [stage.id]: "" }));
-                  focusSoon(`[data-row="${rowKey(stage.id, slotId)}"] .icon-button`);
+                  focusSoon(`[data-row="${rowKey(added)}"] .icon-button`);
                 }}
               >
                 Add
@@ -701,10 +746,10 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
           <div className="stage-cards">{state.stages.map(renderStageCard)}</div>
           {notices.length > 0 && (
             <div className="stage-warnings" aria-live="polite">
-              {notices.some((notice) => !notice.slot) && (
+              {notices.some((notice) => !notice.slots) && (
                 <div className="timing-notice">
                   {notices
-                    .filter((notice) => !notice.slot)
+                    .filter((notice) => !notice.slots)
                     .map((notice) => (
                       <p key={notice.text} data-timing-kind={notice.kind}>
                         <strong>{ADVISORY_TITLES[notice.kind]}</strong> {notice.text}
@@ -714,12 +759,7 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
                             <button
                               type="button"
                               className="undo-button"
-                              onClick={() =>
-                                join(
-                                  (notice.join as { stage: number }).stage,
-                                  (notice.join as { leads: number[] }).leads
-                                )
-                              }
+                              onClick={() => join((notice.join as { leads: number[] }).leads)}
                             >
                               Make it a B2B
                             </button>
@@ -729,12 +769,7 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
                     ))}
                 </div>
               )}
-              {state.slots.map((slot) => (
-                <SameNightNotice
-                  key={slot.id}
-                  notices={notices.filter((notice) => notice.slot === slot.id)}
-                />
-              ))}
+              <SameNightNotice notices={notices.filter((notice) => notice.slots)} />
             </div>
           )}
           {plan && (

@@ -827,6 +827,9 @@ test("accepts several stages and groups the email by stage (#212)", async (conte
         conciergeBooking({ artist: "C-Systems", stage: 2, startTime: "23:30" }),
         conciergeBooking({ artist: "", recommendation: true, request: 1, stage: 2 }),
         conciergeBooking({ artist: "", recommendation: true, request: 2, stage: 2 }),
+        // C-Systems also plays B2B on the stage where they play solo.
+        conciergeBooking({ artist: "C-Systems", stage: 2, b2b: 2 }),
+        conciergeBooking({ artist: "SAGO", stage: 2, b2b: 2 }),
       ],
       capacity: "",
     }),
@@ -839,6 +842,7 @@ test("accepts several stages and groups the email by stage (#212)", async (conte
   );
   assert.match(email.textContent, /2\. SAGO b2b AAA suggestion 1 — time TBC/);
   assert.match(email.textContent, /Stage 2:\n1\. C-Systems — from 23:30\n2\. AAA suggestion 1/);
+  assert.match(email.textContent, /4\. C-Systems b2b SAGO — time TBC/);
   assert.match(email.subject, /: C-Systems, SAGO, 2 suggested by AAA$/);
   assert.doesNotMatch(email.textContent, /Expected capacity/);
 });
@@ -869,12 +873,12 @@ test("rejects malformed stage plans before delivery (#212)", async (context) => 
       bookings: [conciergeBooking({ stage: 1 }), conciergeBooking({ artist: "FROGR" })],
     },
     { bookings: [conciergeBooking({ stage: 1 })] },
-    // An artist plays a stage once.
+    // An artist never plays B2B with themselves.
     {
       stages: two,
       bookings: [
-        conciergeBooking({ stage: 1 }),
-        conciergeBooking({ stage: 1 }),
+        conciergeBooking({ stage: 1, b2b: 1 }),
+        conciergeBooking({ stage: 1, b2b: 1 }),
         conciergeBooking({ stage: 2 }),
       ],
     },
