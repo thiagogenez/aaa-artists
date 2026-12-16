@@ -128,7 +128,23 @@ function validateBooking(item) {
   if (bpmMin && bpmMax && Number(bpmMax) < Number(bpmMin)) return null;
 
   const b2b = item.b2b === undefined || item.b2b === null ? null : item.b2b;
-  if (b2b !== null && !(Number.isInteger(b2b) && b2b >= 1 && b2b <= BOOKING_LIMITS.artists))
+  if (b2b !== null && !(Number.isInteger(b2b) && b2b >= 1 && b2b <= BOOKING_LIMITS.sets))
+    return null;
+  // #212: the set's stage (1-based position in `stages`), and which AAA suggestion a
+  // recommendation is, so one suggestion playing two stages is counted once.
+  const stage = item.stage === undefined || item.stage === null ? null : item.stage;
+  if (stage !== null && !(Number.isInteger(stage) && stage >= 1 && stage <= BOOKING_LIMITS.stages))
+    return null;
+  const request = item.request === undefined || item.request === null ? null : item.request;
+  if (
+    request !== null &&
+    !(
+      recommendation &&
+      Number.isInteger(request) &&
+      request >= 1 &&
+      request <= BOOKING_LIMITS.artists
+    )
+  )
     return null;
 
   return {
@@ -145,27 +161,62 @@ function validateBooking(item) {
     bpmMin,
     bpmMax,
     b2b,
+    stage,
+    request,
   };
 }
 
-function validateBookings(value) {
-  if (!Array.isArray(value) || value.length < 1 || value.length > BOOKING_LIMITS.artists)
+function validateStages(value) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length < 1 || value.length > BOOKING_LIMITS.stages)
     return null;
+  const stages = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+    const name = singleLine(item.name, BOOKING_LIMITS.stageName);
+    const capacity = optionalAllowed(
+      singleLine(item.capacity, BOOKING_LIMITS.capacity),
+      ALLOWED_CAPACITIES
+    );
+    if (name === null || capacity === null) return null;
+    stages.push({ name, capacity });
+  }
+  return stages;
+}
+
+function validateBookings(value, stages) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > BOOKING_LIMITS.sets) return null;
   const seen = new Set();
+  const named = new Set();
   const groups = new Map();
   const bookings = [];
   for (const item of value) {
     const booking = validateBooking(item);
     if (!booking) return null;
+    // With stages, every set names one; without, none may.
+    if (stages.length ? !booking.stage || booking.stage > stages.length : booking.stage)
+      return null;
     if (booking.artist) {
-      if (seen.has(booking.artist)) return null;
-      seen.add(booking.artist);
+      // An artist can play several stages, but once per stage.
+      const key = `${booking.stage ?? 0}:${booking.artist}`;
+      if (seen.has(key)) return null;
+      seen.add(key);
+      named.add(booking.artist);
     }
-    if (booking.b2b !== null) groups.set(booking.b2b, (groups.get(booking.b2b) ?? 0) + 1);
+    if (booking.b2b !== null) {
+      const group = groups.get(booking.b2b) ?? { size: 0, stage: booking.stage };
+      // A B2B plays together, so its members share one stage.
+      if (group.stage !== booking.stage) return null;
+      groups.set(booking.b2b, { ...group, size: group.size + 1 });
+    }
     bookings.push(booking);
   }
+  if (named.size > BOOKING_LIMITS.artists) return null;
   // A B2B is two or more acts playing together; a group of one is malformed.
-  if ([...groups.values()].some((size) => size < 2)) return null;
+  if ([...groups.values()].some((group) => group.size < 2)) return null;
+  // A planned stage with no AAA artist is not an enquiry for that stage.
+  if (stages.some((_, index) => !bookings.some((booking) => booking.stage === index + 1)))
+    return null;
   return bookings;
 }
 
@@ -177,11 +228,12 @@ function validatePayload(input) {
   const email = singleLine(input.email, BOOKING_LIMITS.email, true);
   const eventDate = singleLine(input.eventDate, 10, true);
   const contactToDiscuss = input.contactToDiscuss === true;
+  const stages = contactToDiscuss ? [] : validateStages(input.stages);
   const bookings = contactToDiscuss
     ? Array.isArray(input.bookings) && input.bookings.length === 0
       ? []
       : null
-    : validateBookings(input.bookings);
+    : stages && validateBookings(input.bookings, stages);
   const submissionId = singleLine(input.submissionId, BOOKING_LIMITS.submissionId, true);
   const website = text(input.website, 200);
   const turnstileToken = text(input.turnstileToken, 2048);
@@ -215,6 +267,7 @@ function validatePayload(input) {
     eventStart,
     eventEnd,
     bookings,
+    stages,
     contactToDiscuss,
     turnstileToken: turnstileToken ?? "",
     company: singleLine(input.company, BOOKING_LIMITS.company),
@@ -331,8 +384,14 @@ function enquirySubject(payload) {
   if (payload.contactToDiscuss) {
     return `Booking enquiry [${payload.submissionId.slice(0, 8).toUpperCase()}]: Artist to discuss`;
   }
-  const artistNames = payload.bookings.map((booking) => booking.artist).filter(Boolean);
-  const suggested = payload.bookings.filter((booking) => booking.recommendation).length;
+  const artistNames = [
+    ...new Set(payload.bookings.map((booking) => booking.artist).filter(Boolean)),
+  ];
+  const suggestions = payload.bookings.filter((booking) => booking.recommendation);
+  // One AAA suggestion can play several stages; count it once.
+  const suggested =
+    suggestions.filter((booking) => booking.request === null).length +
+    new Set(suggestions.map((booking) => booking.request).filter((id) => id !== null)).size;
   const namedArtists =
     artistNames.length > 2
       ? `${artistNames.slice(0, 2).join(", ")} +${artistNames.length - 2}`
@@ -359,11 +418,11 @@ function setTime({ startTime, durationMinutes }) {
   return "time TBC";
 }
 
-function actName(members) {
+function actName(members, numbered) {
   const name = members
     .map((booking) =>
       booking.recommendation
-        ? `an artist suggested by AAA${booking.note ? ` (“${booking.note}”)` : ""}`
+        ? `${numbered && booking.request ? `AAA suggestion ${booking.request}` : "an artist suggested by AAA"}${booking.note ? ` (“${booking.note}”)` : ""}`
         : booking.artist
     )
     .join(" b2b ");
@@ -371,7 +430,7 @@ function actName(members) {
 }
 
 // One line per act: B2B members share a line, their set time and their sound.
-function conciergeSchedule(bookings) {
+function actLines(bookings, numbered) {
   const acts = [];
   const groups = new Map();
   for (const booking of bookings) {
@@ -383,15 +442,37 @@ function conciergeSchedule(bookings) {
       if (group !== null) groups.set(group, act);
     }
   }
-  return acts
-    .map((members, index) => {
-      const [lead] = members;
-      const sound = [lead.role, lead.style, tempoLabel(lead.tempoBand, lead.bpmMin, lead.bpmMax)]
-        .filter(Boolean)
-        .join(" · ");
-      return `${index + 1}. ${actName(members)} — ${setTime(lead)}${sound ? ` · ${sound}` : ""}`;
-    })
-    .join("\n");
+  return acts.map((members, index) => {
+    const [lead] = members;
+    const sound = [lead.role, lead.style, tempoLabel(lead.tempoBand, lead.bpmMin, lead.bpmMax)]
+      .filter(Boolean)
+      .join(" · ");
+    return `${index + 1}. ${actName(members, numbered)} — ${setTime(lead)}${sound ? ` · ${sound}` : ""}`;
+  });
+}
+
+function stageHeading(stage, index) {
+  const name = stage.name || `Stage ${index + 1}`;
+  return `${name}${stage.capacity ? ` (${stage.capacity} people)` : ""}:`;
+}
+
+// #212: with several stages, or a named one, the schedule is grouped under each stage.
+function conciergeSchedule(bookings, stages = []) {
+  const requests = new Set(bookings.map((booking) => booking.request).filter(Boolean));
+  const numbered = requests.size > 1;
+  const grouped = stages.length > 1 || Boolean(stages[0]?.name);
+  if (!grouped) return actLines(bookings, numbered).join("\n");
+  return stages
+    .map((stage, index) =>
+      [
+        stageHeading(stage, index),
+        ...actLines(
+          bookings.filter((booking) => booking.stage === index + 1),
+          numbered
+        ),
+      ].join("\n")
+    )
+    .join("\n\n");
 }
 
 function eventHours({ eventStart, eventEnd }) {
@@ -405,7 +486,7 @@ function enquiryDetails(payload) {
   const legacy = (booking) => booking.timingMode === "duration" || booking.timingMode === "times";
   const schedule = payload.bookings.every(legacy)
     ? payload.bookings.map(legacySchedule).join("\n")
-    : conciergeSchedule(payload.bookings);
+    : conciergeSchedule(payload.bookings, payload.stages ?? []);
   const hours = eventHours(payload);
   const location = [payload.venue, payload.city, payload.country].filter(Boolean).join(", ");
   const budget = payload.budgetRange
@@ -430,7 +511,8 @@ function enquiryDetails(payload) {
     "Event date": payload.eventDate,
     ...(hours && { "Event hours": hours }),
     ...(location && { Location: location }),
-    ...(payload.capacity && { "Expected capacity": payload.capacity }),
+    ...(payload.capacity &&
+      (payload.stages ?? []).length < 2 && { "Expected capacity": payload.capacity }),
     ...(payload.ticketing && { Ticketing: payload.ticketing }),
     ...(budget && { "Budget / fee offer": budget }),
     ...(payload.lineup && { "Non-AAA artists on the bill": payload.lineup }),

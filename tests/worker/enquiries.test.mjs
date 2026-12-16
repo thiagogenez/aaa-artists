@@ -807,3 +807,99 @@ test("permanently redirects the retired /events page to the roster", async () =>
   assert.equal(trailing.status, 301);
   assert.equal(trailing.headers.get("Location"), "https://aaaartists.co/artists?ref=flyer");
 });
+
+test("accepts several stages and groups the email by stage (#212)", async (context) => {
+  const { status, email } = await deliver(
+    validPayload({
+      stages: [
+        { name: "Main stage", capacity: "1,000-3,000" },
+        { name: "", capacity: "" },
+      ],
+      bookings: [
+        conciergeBooking({
+          artist: "C-Systems",
+          stage: 1,
+          startTime: "22:00",
+          durationMinutes: "60",
+        }),
+        conciergeBooking({ artist: "SAGO", stage: 1, b2b: 1 }),
+        conciergeBooking({ artist: "", recommendation: true, request: 1, stage: 1, b2b: 1 }),
+        conciergeBooking({ artist: "C-Systems", stage: 2, startTime: "23:30" }),
+        conciergeBooking({ artist: "", recommendation: true, request: 1, stage: 2 }),
+        conciergeBooking({ artist: "", recommendation: true, request: 2, stage: 2 }),
+      ],
+      capacity: "",
+    }),
+    context
+  );
+  assert.equal(status, 200);
+  assert.match(
+    email.textContent,
+    /Main stage \(1,000-3,000 people\):\n1\. C-Systems — 22:00–23:00/
+  );
+  assert.match(email.textContent, /2\. SAGO b2b AAA suggestion 1 — time TBC/);
+  assert.match(email.textContent, /Stage 2:\n1\. C-Systems — from 23:30\n2\. AAA suggestion 1/);
+  assert.match(email.subject, /: C-Systems, SAGO, 2 suggested by AAA$/);
+  assert.doesNotMatch(email.textContent, /Expected capacity/);
+});
+
+test("rejects malformed stage plans before delivery (#212)", async (context) => {
+  let calls = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return new Response("{}", { status: 201 });
+  };
+  context.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const two = [
+    { name: "Main", capacity: "" },
+    { name: "", capacity: "" },
+  ];
+  const invalid = [
+    // A set names a stage that does not exist.
+    {
+      stages: two,
+      bookings: [conciergeBooking({ stage: 1 }), conciergeBooking({ artist: "FROGR", stage: 3 })],
+    },
+    // With stages, every set names one; without, none may.
+    {
+      stages: two,
+      bookings: [conciergeBooking({ stage: 1 }), conciergeBooking({ artist: "FROGR" })],
+    },
+    { bookings: [conciergeBooking({ stage: 1 })] },
+    // An artist plays a stage once.
+    {
+      stages: two,
+      bookings: [
+        conciergeBooking({ stage: 1 }),
+        conciergeBooking({ stage: 1 }),
+        conciergeBooking({ stage: 2 }),
+      ],
+    },
+    // A B2B shares one stage.
+    {
+      stages: two,
+      bookings: [
+        conciergeBooking({ stage: 1, b2b: 1 }),
+        conciergeBooking({ artist: "FROGR", stage: 2, b2b: 1 }),
+      ],
+    },
+    // A planned stage with no AAA artist.
+    { stages: two, bookings: [conciergeBooking({ stage: 1 })] },
+    // Stage details are bounded.
+    {
+      stages: [{ name: "Main", capacity: "about 300" }],
+      bookings: [conciergeBooking({ stage: 1 })],
+    },
+    { stages: [], bookings: [conciergeBooking()] },
+    // Only a recommendation carries a request number.
+    { bookings: [conciergeBooking({ request: 1 })] },
+  ];
+  const statuses = [];
+  for (const fields of invalid)
+    statuses.push((await worker.fetch(request(validPayload(fields)), env())).status);
+  assert.deepEqual(statuses, Array(invalid.length).fill(400));
+  assert.equal(calls, 0);
+});

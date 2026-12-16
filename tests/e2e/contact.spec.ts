@@ -53,6 +53,32 @@ async function setDetails(page: Page, name: string) {
   return page.locator(".set-details");
 }
 
+const stageCard = (page: Page, id: number) => page.locator(`[data-venue-stage="${id}"]`);
+
+const stageRows = (page: Page, id: number) =>
+  stageCard(page, id).locator(".stage-artists > li h4").allInnerTexts();
+
+const stageRow = (page: Page, id: number, name: string) =>
+  stageCard(page, id)
+    .locator(".stage-artists > li")
+    .filter({ has: page.getByRole("heading", { name, exact: true }) });
+
+/** Opens Set details for one row on one stage and sets its start and length. */
+async function setTimeOn(page: Page, id: number, name: string, start: string, length: string) {
+  const row = stageRow(page, id, name);
+  await row.getByRole("button", { name: `Set details for ${name}`, exact: true }).click();
+  await row.getByLabel("Estimated start").fill(start);
+  await row.getByLabel("Set length").selectOption(length);
+  await row.getByRole("button", { name: `Done with ${name}` }).click();
+}
+
+async function addToStage(page: Page, id: number, name: string) {
+  await stageCard(page, id).locator(".stage-add-artist").selectOption({ label: name });
+  await stageCard(page, id)
+    .getByRole("button", { name: /^Add the chosen artist/ })
+    .click();
+}
+
 async function makeB2b(page: Page, names: string[]) {
   await page.getByRole("button", { name: `Make a B2B with ${names[0]}`, exact: true }).click();
   for (const name of names.slice(1))
@@ -246,7 +272,8 @@ test.describe("booking concierge: event", () => {
       .locator(".field", { hasText: "Event type" })
       .locator("select")
       .selectOption("Festival");
-    await expect(page.locator("#stage-panel-title")).toHaveText("Lineup");
+    await expect(page.locator("#stage-panel-title")).toHaveText("Stages");
+    await expect(page.locator("#stage-layout-title")).toHaveText("One stage");
   });
 
   test("loads city suggestions for the chosen country and accepts free text", async ({ page }) => {
@@ -495,6 +522,275 @@ test.describe("booking concierge: event", () => {
   });
 });
 
+// #212: several stages. Ported from the prototype's stage-plan scenarios in verify.mjs.
+test.describe("booking concierge: stages", () => {
+  test("adds stages only when every stage has an artist, and blocks an empty one", async ({
+    page,
+  }) => {
+    await openContact(page, "/contact?artist=C-Systems");
+    await page.getByRole("checkbox", { name: "Ask AAA for recommendations" }).check();
+    await toEvent(page);
+    const title = page.locator("#stage-layout-title");
+    const add = page.getByRole("button", { name: "Add stage", exact: true });
+    await expect(title).toHaveText("Your artists share one stage");
+    await expect(page.locator("[data-venue-stage]")).toHaveCount(1);
+
+    await add.click();
+    await expect(title).toHaveText("Where will each artist play?");
+    await expect(stageCard(page, 2).getByLabel(/Stage name/)).toBeFocused();
+    expect(await stageRows(page, 2)).toEqual([]);
+    await expect(stageCard(page, 2)).toContainText("No AAA artist on this stage");
+    await expect(add).toBeDisabled();
+    await expect(page.locator("#add-stage-hint")).toHaveText(
+      "Give every stage an AAA artist to add another."
+    );
+
+    // An empty stage is the Event step's only blocking error.
+    await page.getByRole("button", { name: "Next: budget" }).click();
+    expect(new URL(page.url()).hash).toBe("#event");
+    const picker = stageCard(page, 2).locator(".stage-add-artist");
+    await expect(picker).toHaveAttribute("aria-invalid", "true");
+    await expect(picker).toBeFocused();
+
+    await addToStage(page, 2, "C-Systems");
+    expect(await stageRows(page, 2)).toEqual(["C-Systems"]);
+    await expect(add).toBeEnabled();
+    await expect(page.locator("#add-stage-hint")).toHaveCount(0);
+    await page.getByRole("button", { name: "Next: budget" }).click();
+    await expect(page.getByRole("heading", { name: "Set the total budget" })).toBeVisible();
+  });
+
+  test("names stages, removes one with Undo, and keeps every artist on a stage", async ({
+    page,
+  }) => {
+    await openContact(page);
+    for (const name of ["C-Systems", "Thiago Genez"]) await artistBox(page, name).check();
+    await toEvent(page);
+    await setTimeOn(page, 1, "Thiago Genez", "23:00", "60");
+    await page.getByRole("button", { name: "Add stage", exact: true }).click();
+    await stageCard(page, 1)
+      .getByLabel(/Stage name/)
+      .fill("Main stage");
+    await stageCard(page, 1)
+      .getByLabel(/People expected/)
+      .selectOption("1,000-3,000");
+    await stageCard(page, 2)
+      .getByLabel(/Stage name/)
+      .fill("Psy tent");
+    await stageRow(page, 1, "Thiago Genez")
+      .getByRole("button", { name: "Move Thiago Genez to Psy tent" })
+      .click();
+    expect(await stageRows(page, 1)).toEqual(["C-Systems"]);
+    expect(await stageRows(page, 2)).toEqual(["Thiago Genez"]);
+    await expect(stageRow(page, 2, "Thiago Genez").locator("[data-set-summary]")).toContainText(
+      "23:00–00:00"
+    );
+
+    // Removing a stage moves its artists to the first stage with their set details.
+    await stageCard(page, 2).getByRole("button", { name: "Remove Psy tent" }).click();
+    await expect(page.locator("[data-venue-stage]")).toHaveCount(1);
+    expect(await stageRows(page, 1)).toEqual(["C-Systems", "Thiago Genez"]);
+    await expect(stageRow(page, 1, "Thiago Genez").locator("[data-set-summary]")).toContainText(
+      "23:00–00:00"
+    );
+    await expect(page.locator("#stage-layout-title")).toHaveText("Your artists share one stage");
+    const undo = page.locator(".removed-stage").getByRole("button", { name: "Undo" });
+    await expect(page.locator(".removed-stage")).toContainText("Psy tent removed.");
+    await expect(undo).toBeFocused();
+    await undo.click();
+    expect(await stageRows(page, 2)).toEqual(["Thiago Genez"]);
+    await expect(stageCard(page, 2).getByLabel(/Stage name/)).toHaveValue("Psy tent");
+
+    // A stage added after a removal takes a new label instead of reusing an old one.
+    await stageCard(page, 2).getByRole("button", { name: "Remove Psy tent" }).click();
+    await page.getByRole("button", { name: "Add stage", exact: true }).click();
+    await expect(page.locator('[data-venue-stage="3"] .stage-card-title')).toHaveText("Stage 3");
+  });
+
+  test("moves a B2B as one and opens a menu when there are several stages", async ({ page }) => {
+    await openContact(page);
+    for (const name of ["C-Systems", "Thiago Genez", "Mr B"]) await artistBox(page, name).check();
+    await toEvent(page);
+    await makeB2b(page, ["C-Systems", "Thiago Genez"]);
+    const duo = "C-Systems b2b Thiago Genez";
+    await setTimeOn(page, 1, duo, "22:00", "150");
+    const add = page.getByRole("button", { name: "Add stage", exact: true });
+    await add.click();
+    await addToStage(page, 2, "Mr B");
+    await add.click();
+    await stageCard(page, 3)
+      .getByLabel(/Stage name/)
+      .fill("Terrace");
+
+    // Three stages: the move icon opens a menu of the stages the act is not on.
+    const move = stageRow(page, 1, duo).getByRole("button", {
+      name: `Move ${duo} to another stage`,
+    });
+    await move.click();
+    await expect(page.locator(".move-menu button")).toHaveText([
+      "Move to Stage 2",
+      "Move to Terrace",
+    ]);
+    await page.locator(".move-menu").getByRole("button", { name: "Move to Terrace" }).click();
+    expect(await stageRows(page, 3)).toEqual([duo]);
+    await expect(stageRow(page, 3, duo).locator("[data-set-summary]")).toContainText("22:00–00:30");
+    // Mr B stays on Stage 1, and still plays Stage 2 as well.
+    expect(await stageRows(page, 1)).toEqual(["Mr B"]);
+    expect(await stageRows(page, 2)).toEqual(["Mr B"]);
+  });
+
+  test("plays one artist on two stages and flags clashes between their sets", async ({ page }) => {
+    await openContact(page, "/contact?artist=C-Systems");
+    await page.getByRole("checkbox", { name: "Ask AAA for recommendations" }).check();
+    await toEvent(page);
+    await page.getByRole("button", { name: "Add stage", exact: true }).click();
+    await stageCard(page, 1)
+      .getByLabel(/Stage name/)
+      .fill("Main stage");
+    await stageCard(page, 2)
+      .getByLabel(/Stage name/)
+      .fill("Psy room");
+    await addToStage(page, 2, "C-Systems");
+    expect(await stageRows(page, 1)).toEqual(["C-Systems", "Artist recommendation"]);
+    expect(await stageRows(page, 2)).toEqual(["C-Systems"]);
+
+    const warnings = page.locator(".stage-warnings [data-timing-kind]");
+    await setTimeOn(page, 1, "C-Systems", "22:00", "60");
+    await setTimeOn(page, 2, "C-Systems", "22:15", "60");
+    await expect(warnings).toHaveText([
+      "Overlapping sets C-Systems’s sets on Main stage and Psy room overlap by 45 minutes.",
+    ]);
+    // One artist's own clash carries the same-night note, as in the prototype.
+    await expect(page.locator(".stage-warnings small")).toHaveText(
+      "Based on sets taking place on the same night."
+    );
+    await setTimeOn(page, 2, "C-Systems", "23:00", "60");
+    await expect(warnings).toContainText([
+      "C-Systems finishes on Main stage just as the set on Psy room starts.",
+    ]);
+    await setTimeOn(page, 2, "C-Systems", "23:15", "60");
+    await expect(warnings).toContainText([
+      "C-Systems has 15 minutes between Main stage and Psy room.",
+    ]);
+    await setTimeOn(page, 2, "C-Systems", "23:30", "60");
+    await expect(warnings).toHaveCount(0);
+
+    // An artist's only stage cannot be removed; an extra one can.
+    await expect(
+      stageRow(page, 1, "Artist recommendation").getByRole("button", {
+        name: /^Remove .* from this stage/,
+      })
+    ).toHaveCount(0);
+    await stageRow(page, 2, "C-Systems")
+      .getByRole("button", { name: "Remove C-Systems from this stage" })
+      .click();
+    expect(await stageRows(page, 2)).toEqual([]);
+    await expect(stageCard(page, 2).locator(".stage-add-artist")).toBeFocused();
+  });
+
+  test("reviews and sends the stage plan", async ({ page }) => {
+    let body: Record<string, unknown> | undefined;
+    await page.route("**/api/enquiries", async (route) => {
+      body = route.request().postDataJSON() as Record<string, unknown>;
+      await route.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' });
+    });
+    await openContact(page, "/contact?artist=C-Systems");
+    await artistBox(page, "Krevix").check();
+    await toEvent(page);
+    await page.getByRole("button", { name: "Add stage", exact: true }).click();
+    await stageCard(page, 1)
+      .getByLabel(/Stage name/)
+      .fill("Main stage");
+    await stageCard(page, 1)
+      .getByLabel(/People expected/)
+      .selectOption("1,000-3,000");
+    await stageCard(page, 2)
+      .getByLabel(/Stage name/)
+      .fill("Psy");
+    await stageCard(page, 2)
+      .getByLabel(/People expected/)
+      .selectOption("100-300");
+    await stageRow(page, 1, "Krevix").getByRole("button", { name: "Move Krevix to Psy" }).click();
+    await addToStage(page, 2, "C-Systems");
+    await setTimeOn(page, 1, "C-Systems", "22:00", "60");
+    await setTimeOn(page, 2, "Krevix", "23:30", "90");
+    await toContact(page);
+    await page.locator("#contact-name").fill("Jane Booker");
+    await page.locator('input[name="email"]').fill("jane@example.com");
+    await page.getByRole("button", { name: "Review enquiry" }).click();
+
+    const review = page.locator(".review-stack");
+    await expect(review).toContainText(
+      /Stages\s*Main stage \(1,000–3,000 people\) · Psy \(100–300 people\)/
+    );
+    const lineup = page.locator(".review-lineup li");
+    await expect(lineup.filter({ hasText: "C-Systems" })).toContainText("2 sets");
+    await expect(lineup.filter({ hasText: "C-Systems" })).toContainText(
+      "Main stage · Est. 22:00–23:00"
+    );
+    await expect(lineup.filter({ hasText: "C-Systems" })).toContainText("Psy · Time TBC");
+    await expect(lineup.filter({ hasText: "Krevix" })).toContainText(
+      "Psy · Est. 23:30–01:00 (+1 day)"
+    );
+    await expect(page.getByRole("button", { name: "Edit stages and set times" })).toBeVisible();
+
+    await waitForTurnstileToken(page);
+    await page.getByRole("button", { name: "Send enquiry", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Enquiry sent" })).toBeVisible({
+      timeout: 15_000,
+    });
+    expect(body).toMatchObject({
+      stages: [
+        { name: "Main stage", capacity: "1,000-3,000" },
+        { name: "Psy", capacity: "100-300" },
+      ],
+      bookings: [
+        { artist: "C-Systems", stage: 1, startTime: "22:00", durationMinutes: "60" },
+        { artist: "C-Systems", stage: 2, startTime: "" },
+        { artist: "Krevix", stage: 2, startTime: "23:30", durationMinutes: "90" },
+      ],
+      capacity: "",
+    });
+  });
+
+  test("opens a draft saved before stages existed", async ({ page }) => {
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem("seeded")) return;
+      sessionStorage.setItem("seeded", "1");
+      const set = {
+        start: "22:00",
+        length: "60",
+        role: "",
+        style: "",
+        tempoBand: "",
+        bpmMin: "",
+        bpmMax: "",
+      };
+      localStorage.setItem(
+        "aaa-booking-draft-v2",
+        JSON.stringify({
+          slots: [
+            { id: 1, kind: "artist", artist: "C-Systems", note: "", b2b: 1, set },
+            { id: 2, kind: "artist", artist: "Krevix", note: "", b2b: 1, set },
+          ],
+          nextId: 3,
+          nextB2b: 2,
+          event: { date: "2026-12-01", capacity: "300-500" },
+          budget: {},
+          contact: {},
+        })
+      );
+    });
+    await openContact(page);
+    await toEvent(page);
+    await expect.poll(() => planRows(page)).toEqual(["C-Systems b2b Krevix"]);
+    await expect(
+      stageRow(page, 1, "C-Systems b2b Krevix").locator("[data-set-summary]")
+    ).toContainText("22:00–23:00");
+    await expect(stageCard(page, 1).getByLabel(/People expected/)).toHaveValue("300-500");
+  });
+});
+
 test.describe("booking concierge: contact and review", () => {
   test("flags missing contact details inline and clears them as they are fixed", async ({
     page,
@@ -646,10 +942,12 @@ test.describe("booking concierge: contact and review", () => {
       eventDate: "2026-12-01",
       currency: "EUR",
       website: "",
+      // #212: sets are sent stage by stage, B2B members next to each other.
+      stages: [{ name: "", capacity: "" }],
       bookings: [
-        { artist: a, b2b: 1 },
-        { artist: b, startTime: "21:00", durationMinutes: "90", tempoBand: "driving" },
-        { artist: "", recommendation: true, b2b: 1 },
+        { artist: a, b2b: 1, stage: 1 },
+        { artist: "", recommendation: true, request: 1, b2b: 1, stage: 1 },
+        { artist: b, startTime: "21:00", durationMinutes: "90", tempoBand: "driving", stage: 1 },
       ],
     });
     expect(body?.submissionId).toMatch(/^[0-9a-f-]{36}$/i);
@@ -777,12 +1075,31 @@ test("keeps every step inside the viewport and aligned from 320 to 1920 px", asy
 
   await toEvent(page);
   await makeB2b(page, ["C-Systems", "Thiago Genez", "Xijaro & Pitch"]);
-  const details = await setDetails(page, "SAGO");
-  await details.getByLabel("Tempo").selectOption("custom");
+  // #212: two named stages with an audience, SAGO on both, and a third empty stage.
+  await page.getByRole("button", { name: "Add stage", exact: true }).click();
+  await stageCard(page, 1)
+    .getByLabel(/Stage name/)
+    .fill("Main stage");
+  await stageCard(page, 1)
+    .getByLabel(/People expected/)
+    .selectOption("1,000-3,000");
+  await addToStage(page, 2, "SAGO");
+  const sago = stageRow(page, 1, "SAGO");
+  await sago.getByRole("button", { name: "Set details for SAGO", exact: true }).click();
+  await sago.getByLabel("Tempo").selectOption("custom");
   problems.push(...(await sweepWidths(page, "Event")));
-  await page.getByRole("button", { name: "Make a B2B with SAGO", exact: true }).click();
+  await stageRow(page, 1, "SAGO")
+    .getByRole("button", { name: "Make a B2B with SAGO", exact: true })
+    .click();
   problems.push(...(await sweepWidths(page, "Event while selecting a B2B")));
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "Add stage", exact: true }).click();
+  await stageRow(page, 1, "C-Systems b2b Thiago Genez b2b Xijaro & Pitch")
+    .getByRole("button", { name: /to another stage$/ })
+    .click();
+  problems.push(...(await sweepWidths(page, "Event with a move menu and an empty stage")));
+  await page.locator(".move-menu").getByRole("button").first().click();
+  await addToStage(page, 3, "SAGO");
 
   await page.getByRole("button", { name: "Next: budget" }).click();
   problems.push(...(await sweepWidths(page, "Budget")));

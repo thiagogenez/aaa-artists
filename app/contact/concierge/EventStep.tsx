@@ -1,7 +1,8 @@
 "use client";
 
-// Event step of the Booking Concierge (#107): date and hours, About the event, and the
-// single-stage set plan with Set details and optional B2B. Several stages arrive with #212.
+// Event step of the Booking Concierge (#107, #212): date and hours, About the event, and the
+// stage plan. Each stage card lists its acts with Set details, B2B, Move and Remove; stages can
+// be added, named, given an expected audience and removed with Undo.
 import Image from "next/image";
 import { useState } from "react";
 import {
@@ -16,23 +17,37 @@ import {
 } from "@/config/booking";
 import CityCombobox from "../CityCombobox";
 import CountryCombobox from "../CountryCombobox";
-import { ActionDock, StepHeader, type RosterArtist } from "./ConciergeForm";
+import { ActionDock, SameNightNotice, StepHeader, type RosterArtist } from "./ConciergeForm";
 import {
+  ADVISORY_TITLES,
   type Act,
   type Concierge,
   type EventInfo,
   type SetDetails,
+  type Stage,
   acts,
   actName,
+  addStage,
+  addToStage,
   advisories,
+  canAddStage,
   currencyForCountry,
   joinActs,
   lengthLabel,
+  missingFromStage,
+  moveAct,
+  moveTargets,
+  removeFromStage,
+  removeStage,
   setFinish,
+  showStagePlan,
   slotName,
   splitAct,
+  stageName,
   summaryParts,
+  unusedStages,
   updateSet,
+  updateStage,
 } from "./model";
 
 type Props = {
@@ -44,79 +59,95 @@ type Props = {
   onNext: () => void;
 };
 
-function Icon({ path, ...rest }: { path: string } & React.SVGProps<SVGSVGElement>) {
-  return (
-    <svg
-      aria-hidden="true"
-      width="16"
-      height="16"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      {...rest}
-    >
-      <path d={path} />
-    </svg>
-  );
-}
-
-const SLIDERS = "M2 4h7m3 0h2M2 8h2m3 0h7M2 12h9";
-const MERGE = "M3 2l5 5v7M13 2 8 7M5 11l3 3 3-3";
-const SPLIT = "M8 14V8L3 3m5 5 5-5M3 6V3h3m4 0h3v3";
+const ICONS = {
+  sliders: "M2 4h7m3 0h2M2 8h2m3 0h7M2 12h9",
+  merge: "M3 2l5 5v7M13 2 8 7M5 11l3 3 3-3",
+  split: "M8 14V8L3 3m5 5 5-5M3 6V3h3m4 0h3v3",
+  move: "M2 5h11m-3-3 3 3-3 3M14 11H3m3-3-3 3 3 3",
+  remove: "m4 4 8 8M12 4l-8 8",
+  trash: "M3 4h10M6 4V2.5h4V4M4.5 4l.7 9.5h5.6l.7-9.5",
+};
 
 function IconButton({
   label,
   tip,
-  path,
+  icon,
+  danger = false,
   ...rest
-}: { label: string; tip: string; path: string } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+}: {
+  label: string;
+  tip: string;
+  icon: keyof typeof ICONS;
+  danger?: boolean;
+} & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
-    <button type="button" className="icon-button" aria-label={label} data-tip={tip} {...rest}>
-      <Icon path={path} />
-      {path === SLIDERS && (
-        <svg
-          aria-hidden="true"
-          width="16"
-          height="16"
-          viewBox="0 0 16 16"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          style={{ position: "absolute" }}
-        >
-          <circle cx="10.5" cy="4" r="1.5" />
-          <circle cx="5.5" cy="8" r="1.5" />
-          <circle cx="12.5" cy="12" r="1.5" />
-        </svg>
-      )}
+    <button
+      type="button"
+      className={`icon-button${danger ? " icon-danger" : ""}`}
+      aria-label={label}
+      data-tip={tip}
+      {...rest}
+    >
+      <svg
+        aria-hidden="true"
+        width="16"
+        height="16"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      >
+        <path d={ICONS[icon]} />
+        {icon === "sliders" && (
+          <>
+            <circle cx="10.5" cy="4" r="1.5" />
+            <circle cx="5.5" cy="8" r="1.5" />
+            <circle cx="12.5" cy="12" r="1.5" />
+          </>
+        )}
+      </svg>
     </button>
   );
 }
 
+const rowKey = (stage: number, slotId: number) => `${stage}-${slotId}`;
+
+/** Focus an element after React has rendered the change that creates it. */
+function focusSoon(selector: string) {
+  requestAnimationFrame(() => document.querySelector<HTMLElement>(selector)?.focus());
+}
+
 export default function EventStep({ state, setState, headingRef, roster, onBack, onNext }: Props) {
-  const [detailsOpen, setDetailsOpen] = useState<number | null>(null);
-  const [picking, setPicking] = useState<number[] | null>(null);
-  const [splitUndo, setSplitUndo] = useState<{ previous: Concierge; name: string } | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState<string | null>(null);
+  const [picking, setPicking] = useState<{ stage: number; leads: number[] } | null>(null);
+  const [moveMenu, setMoveMenu] = useState<string | null>(null);
+  const [undo, setUndo] = useState<{ previous: Concierge; text: string } | null>(null);
+  const [choice, setChoice] = useState<Record<number, string>>({});
   const event = state.event;
   const setEvent = (change: Partial<EventInfo>) =>
     setState((current) => ({ ...current, event: { ...current.event, ...change } }));
-  const lineup = acts(state.slots);
-  const showPlan = state.slots.length > 1 || event.type === "Festival";
-  const pickable = lineup.length > 1;
+  const plan = showStagePlan(state);
+  const multiple = state.stages.length > 1;
+  const empty = new Set(multiple ? unusedStages(state).map((stage) => stage.id) : []);
   const notices = advisories(state);
   const portrait = (name: string) => roster.find((artist) => artist.name === name)?.image;
 
-  function join(leads: number[]) {
-    setState((current) => joinActs(current, leads));
+  // Every structural change closes menus and selection, like the prototype's changeStagePlan.
+  function change(next: (current: Concierge) => Concierge, undoText = "") {
+    setUndo(undoText ? { previous: state, text: undoText } : null);
+    setState(next);
     setPicking(null);
-    setSplitUndo(null);
+    setMoveMenu(null);
+  }
+
+  function join(stage: number, leads: number[]) {
+    change((current) => joinActs(current, stage, leads));
   }
 
   function renderFaces(act: Act) {
     return (
       <span className={`set-portraits${act.length > 1 ? " is-group" : ""}`}>
-        {act.slice(0, 2).map((slot) => {
+        {act.slice(0, 2).map(({ slot }) => {
           const image = slot.kind === "artist" ? portrait(slot.artist) : undefined;
           return image ? (
             <Image key={slot.id} src={image} alt="" width={40} height={40} />
@@ -131,19 +162,24 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
     );
   }
 
-  function renderRow(act: Act) {
+  function renderRow(stage: Stage, act: Act, pickable: boolean) {
     const lead = act[0];
+    const key = rowKey(stage.id, lead.slot.id);
     const name = actName(state, act);
-    const open = detailsOpen === lead.id;
-    const picked = picking?.includes(lead.id) ?? false;
+    const open = detailsOpen === key;
+    const picked = picking?.stage === stage.id && picking.leads.includes(lead.slot.id);
+    const selecting = picking?.stage === stage.id;
     const parts = summaryParts(act);
+    const targets = multiple ? moveTargets(state, stage.id, act) : [];
+    const menuOpen = moveMenu === key;
     return (
       <li
-        key={lead.id}
+        key={key}
         className={`stage-artist${act.length > 1 ? " stage-b2b-act" : ""}${picked ? " is-picked" : ""}${open ? " is-open" : ""}`}
+        data-row={key}
       >
         <div className="set-artist-heading">
-          {picking && (
+          {selecting && (
             <input
               type="checkbox"
               className="b2b-check"
@@ -151,16 +187,21 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
               checked={picked}
               onChange={(eventChange) =>
                 setPicking((current) =>
-                  eventChange.target.checked
-                    ? [...(current ?? []), lead.id]
-                    : (current ?? []).filter((id) => id !== lead.id)
+                  current
+                    ? {
+                        ...current,
+                        leads: eventChange.target.checked
+                          ? [...current.leads, lead.slot.id]
+                          : current.leads.filter((id) => id !== lead.slot.id),
+                      }
+                    : current
                 )
               }
             />
           )}
           {renderFaces(act)}
-          <h4 id={`set-artist-${lead.id}`}>
-            {act.map((slot, index) => (
+          <h4 id={`set-artist-${key}`}>
+            {act.map(({ slot }, index) => (
               <span key={slot.id}>
                 {index > 0 && " b2b "}
                 <span className="name-part">{slotName(state, slot)}</span>
@@ -168,36 +209,97 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
             ))}
           </h4>
         </div>
-        {!picking && (
+        {!selecting && (
           // biome-ignore lint/a11y/useSemanticElements: a labelled group of one row's actions
           <div className="set-controls" role="group" aria-label={name}>
             <IconButton
               label={`Set details for ${name}`}
               tip="Set details"
-              path={SLIDERS}
+              icon="sliders"
               aria-expanded={open}
-              aria-controls={`details-${lead.id}`}
-              onClick={() => setDetailsOpen(open ? null : lead.id)}
+              aria-controls={`details-${key}`}
+              onClick={() => {
+                setDetailsOpen(open ? null : key);
+                setMoveMenu(null);
+              }}
             />
             {pickable && (
               <IconButton
                 label={`Make a B2B with ${name}`}
                 tip="Make a B2B"
-                path={MERGE}
+                icon="merge"
                 onClick={() => {
-                  setPicking([lead.id]);
+                  setPicking({ stage: stage.id, leads: [lead.slot.id] });
                   setDetailsOpen(null);
+                  setMoveMenu(null);
                 }}
               />
+            )}
+            {targets.length > 0 && (
+              <span className="move-wrap">
+                <IconButton
+                  label={
+                    targets.length === 1
+                      ? `Move ${name} to ${stageName(targets[0])}`
+                      : `Move ${name} to another stage`
+                  }
+                  tip={
+                    targets.length === 1
+                      ? `Move to ${stageName(targets[0])}`
+                      : "Move to another stage"
+                  }
+                  icon="move"
+                  {...(targets.length > 1 && {
+                    "aria-expanded": menuOpen,
+                    "aria-controls": `move-menu-${key}`,
+                  })}
+                  onClick={() => {
+                    if (targets.length === 1) {
+                      change((current) => moveAct(current, stage.id, lead.slot.id, targets[0].id));
+                      focusSoon(`[data-row="${rowKey(targets[0].id, lead.slot.id)}"] .icon-button`);
+                    } else setMoveMenu(menuOpen ? null : key);
+                  }}
+                />
+                {menuOpen && (
+                  <span className="move-menu" id={`move-menu-${key}`}>
+                    {targets.map((target) => (
+                      <button
+                        key={target.id}
+                        type="button"
+                        onClick={() => {
+                          change((current) => moveAct(current, stage.id, lead.slot.id, target.id));
+                          focusSoon(`[data-row="${rowKey(target.id, lead.slot.id)}"] .icon-button`);
+                        }}
+                      >
+                        Move to {stageName(target)}
+                      </button>
+                    ))}
+                  </span>
+                )}
+              </span>
             )}
             {act.length > 1 && (
               <IconButton
                 label={`Split ${name} into separate sets`}
                 tip="Split B2B"
-                path={SPLIT}
+                icon="split"
+                onClick={() =>
+                  change(
+                    (current) => splitAct(current, stage.id, lead.slot.id),
+                    `${name} split into separate sets.`
+                  )
+                }
+              />
+            )}
+            {act.length === 1 && lead.slot.sets.length > 1 && (
+              <IconButton
+                label={`Remove ${name} from this stage`}
+                tip="Remove from this stage"
+                icon="remove"
+                danger
                 onClick={() => {
-                  setSplitUndo({ previous: state, name });
-                  setState((current) => splitAct(current, lead.id));
+                  change((current) => removeFromStage(current, stage.id, lead.slot.id));
+                  focusSoon(`[data-venue-stage="${stage.id}"] .stage-add-artist`);
                 }}
               />
             )}
@@ -216,8 +318,11 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
         {open && (
           <SetDetailsPanel
             act={act}
+            idPrefix={key}
             name={name}
-            onChange={(change) => setState((current) => updateSet(current, lead.id, change))}
+            onChange={(update) =>
+              setState((current) => updateSet(current, stage.id, lead.slot.id, update))
+            }
             slotLabel={(slot) => slotName(state, slot)}
             onNote={(slotId, note) =>
               setState((current) => ({
@@ -231,6 +336,171 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
       </li>
     );
   }
+
+  function renderStageCard(stage: Stage, index: number) {
+    const stageActs = acts(state, stage.id);
+    const pickable = stageActs.length > 1;
+    const missing = multiple ? missingFromStage(state, stage.id) : [];
+    const isEmpty = empty.has(stage.id);
+    const title = `stage-title-${stage.id}`;
+    const selecting = picking?.stage === stage.id;
+    const chosen = selecting
+      ? stageActs.filter((act) => picking.leads.includes(act[0].slot.id))
+      : [];
+    return (
+      <section
+        key={stage.id}
+        className={`stage-card${selecting ? " is-picking" : ""}`}
+        data-venue-stage={stage.id}
+        aria-labelledby={title}
+      >
+        {plan && (
+          <header className="stage-card-header">
+            <h3 id={title} className={multiple ? "stage-card-title" : "sr-only"}>
+              {stage.label}
+            </h3>
+            <label className="venue-field">
+              <span id={`venue-name-${stage.id}`}>Stage name</span>
+              <input
+                className="input"
+                data-stage-field="name"
+                aria-labelledby={`venue-name-${stage.id} ${title}`}
+                maxLength={80}
+                placeholder={index === 0 ? "e.g. Main stage" : undefined}
+                value={stage.name}
+                onChange={(e) =>
+                  setState((current) => updateStage(current, stage.id, { name: e.target.value }))
+                }
+              />
+            </label>
+            <label className="venue-field">
+              <span id={`venue-capacity-${stage.id}`}>People expected</span>
+              <select
+                className="select"
+                data-stage-field="capacity"
+                aria-labelledby={`venue-capacity-${stage.id} ${title}`}
+                value={stage.capacity}
+                onChange={(e) =>
+                  setState((current) =>
+                    updateStage(current, stage.id, { capacity: e.target.value })
+                  )
+                }
+              >
+                {/* Short, as in Set length: the stage card leaves this list little room. */}
+                <option value="">Not sure</option>
+                {CAPACITY_RANGES.map((range) => (
+                  <option key={range} value={range}>
+                    {range.replace("-", "–")}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {multiple && (
+              <span className="venue-remove">
+                <IconButton
+                  label={`Remove ${stageName(stage)}`}
+                  tip="Remove stage"
+                  icon="trash"
+                  danger
+                  aria-describedby={title}
+                  onClick={() => {
+                    change(
+                      (current) => removeStage(current, stage.id),
+                      `${stageName(stage)} removed.`
+                    );
+                    focusSoon(".removed-stage .undo-button");
+                  }}
+                />
+              </span>
+            )}
+          </header>
+        )}
+        {!plan && (
+          <h3 id={title} className="sr-only">
+            {stage.label}
+          </h3>
+        )}
+        {stageActs.length > 0 && (
+          <ul className="stage-artists">
+            {stageActs.map((act) => renderRow(stage, act, pickable))}
+          </ul>
+        )}
+        {selecting && (
+          // biome-ignore lint/a11y/useSemanticElements: a labelled group for the B2B selection actions
+          <div className="b2b-bar" role="group" aria-label="B2B selection">
+            <span>
+              {chosen.length < 2
+                ? "Select 2 or more artists to play B2B."
+                : `${chosen.flat().length} artists selected`}
+            </span>
+            <button
+              type="button"
+              className="button button-primary"
+              disabled={chosen.length < 2}
+              onClick={() => join(stage.id, picking.leads)}
+            >
+              Make B2B
+            </button>
+            <button type="button" className="button" onClick={() => setPicking(null)}>
+              Cancel
+            </button>
+          </div>
+        )}
+        {missing.length > 0 && (
+          <div className="stage-add">
+            <span className="stage-pick">
+              <select
+                className="select stage-add-artist"
+                aria-label={`Add an artist to ${stageName(stage)}`}
+                aria-invalid={isEmpty || undefined}
+                aria-describedby={isEmpty ? `stage-error-${stage.id}` : undefined}
+                value={choice[stage.id] ?? ""}
+                onChange={(e) =>
+                  setChoice((current) => ({ ...current, [stage.id]: e.target.value }))
+                }
+              >
+                <option value="">Add artist…</option>
+                {missing.map((slot) => (
+                  <option key={slot.id} value={slot.id}>
+                    {slotName(state, slot)}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="button"
+                aria-label={`Add the chosen artist to ${stageName(stage)}`}
+                onClick={() => {
+                  const slotId = Number(choice[stage.id]);
+                  if (!slotId) {
+                    focusSoon(`[data-venue-stage="${stage.id}"] .stage-add-artist`);
+                    return;
+                  }
+                  change((current) => addToStage(current, stage.id, slotId));
+                  setChoice((current) => ({ ...current, [stage.id]: "" }));
+                  focusSoon(`[data-row="${rowKey(stage.id, slotId)}"] .icon-button`);
+                }}
+              >
+                Add
+              </button>
+            </span>
+            {isEmpty && (
+              <span className="field-error" id={`stage-error-${stage.id}`}>
+                No AAA artist on this stage. Add one, or remove the stage.
+              </span>
+            )}
+          </div>
+        )}
+      </section>
+    );
+  }
+
+  const layoutTitle = multiple
+    ? "Where will each artist play?"
+    : state.slots.length > 1
+      ? "Your artists share one stage"
+      : "One stage";
+  const blocked = !canAddStage(state);
 
   return (
     <>
@@ -362,21 +632,28 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
                 ))}
               </select>
             </label>
-            <label className="field">
-              <span className="field-label">People expected</span>
-              <select
-                className="select"
-                value={event.capacity}
-                onChange={(e) => setEvent({ capacity: e.target.value })}
-              >
-                <option value="">Not decided yet</option>
-                {CAPACITY_RANGES.map((range) => (
-                  <option key={range} value={range}>
-                    {range.replace("-", "–")}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {!plan && (
+              // One artist, one stage: the audience sits here; a stage plan puts it on each stage.
+              <label className="field">
+                <span className="field-label">People expected</span>
+                <select
+                  className="select"
+                  value={state.stages[0].capacity}
+                  onChange={(e) =>
+                    setState((current) =>
+                      updateStage(current, current.stages[0].id, { capacity: e.target.value })
+                    )
+                  }
+                >
+                  <option value="">Not decided yet</option>
+                  {CAPACITY_RANGES.map((range) => (
+                    <option key={range} value={range}>
+                      {range.replace("-", "–")}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label className="field field-wide">
               <span className="field-label">Non-AAA artists on the bill</span>
               <textarea
@@ -392,83 +669,105 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
         </section>
 
         <section
-          className="panel event-panel stage-plan"
+          className={`panel event-panel stage-plan${plan ? "" : " is-single"}`}
           id="stage-details"
           aria-labelledby="stage-panel-title"
         >
           <header className="panel-header">
             <h2 className="panel-title" id="stage-panel-title">
-              {showPlan ? "Lineup" : "Set time"}
+              {plan ? "Stages" : "Set time"}
             </h2>
           </header>
-          {splitUndo && (
+          {plan && (
+            <p className="stage-layout-title" id="stage-layout-title">
+              {layoutTitle}
+            </p>
+          )}
+          {undo && (
             <div className="removed-stage">
-              <span>{splitUndo.name} split into separate sets.</span>{" "}
+              <span>{undo.text}</span>{" "}
               <button
                 type="button"
                 className="undo-button"
                 onClick={() => {
-                  setState(splitUndo.previous);
-                  setSplitUndo(null);
+                  setState(undo.previous);
+                  setUndo(null);
                 }}
               >
                 Undo
               </button>
             </div>
           )}
-          <div className="stage-cards">
-            <section
-              className={`stage-card${picking ? " is-picking" : ""}`}
-              aria-labelledby="stage-panel-title"
-            >
-              <ul className="stage-artists">{lineup.map(renderRow)}</ul>
-              {picking && (
-                // biome-ignore lint/a11y/useSemanticElements: a labelled group for the B2B selection actions
-                <div className="b2b-bar" role="group" aria-label="B2B selection">
-                  <span>
-                    {picking.length < 2
-                      ? "Select 2 or more artists to play B2B."
-                      : `${lineup.filter((act) => picking.includes(act[0].id)).flat().length} artists selected`}
-                  </span>
-                  <button
-                    type="button"
-                    className="button button-primary"
-                    disabled={picking.length < 2}
-                    onClick={() => join(picking)}
-                  >
-                    Make B2B
-                  </button>
-                  <button type="button" className="button" onClick={() => setPicking(null)}>
-                    Cancel
-                  </button>
+          <div className="stage-cards">{state.stages.map(renderStageCard)}</div>
+          {notices.length > 0 && (
+            <div className="stage-warnings" aria-live="polite">
+              {notices.some((notice) => !notice.slot) && (
+                <div className="timing-notice">
+                  {notices
+                    .filter((notice) => !notice.slot)
+                    .map((notice) => (
+                      <p key={notice.text} data-timing-kind={notice.kind}>
+                        <strong>{ADVISORY_TITLES[notice.kind]}</strong> {notice.text}
+                        {notice.join && (
+                          <>
+                            {" "}
+                            <button
+                              type="button"
+                              className="undo-button"
+                              onClick={() =>
+                                join(
+                                  (notice.join as { stage: number }).stage,
+                                  (notice.join as { leads: number[] }).leads
+                                )
+                              }
+                            >
+                              Make it a B2B
+                            </button>
+                          </>
+                        )}
+                      </p>
+                    ))}
                 </div>
               )}
-            </section>
-          </div>
-          {notices.length > 0 && (
-            <div className="stage-warnings">
-              <div className="timing-notice" aria-live="polite">
-                {notices.map((notice) => (
-                  <p key={notice.text} data-timing-kind={notice.kind}>
-                    <strong>
-                      {notice.kind === "overlap" ? "Overlapping sets" : "Outside event hours"}
-                    </strong>{" "}
-                    {notice.text}
-                    {notice.join && (
-                      <>
-                        {" "}
-                        <button
-                          type="button"
-                          className="undo-button"
-                          onClick={() => join(notice.join as [number, number])}
-                        >
-                          Make it a B2B
-                        </button>
-                      </>
-                    )}
-                  </p>
-                ))}
-              </div>
+              {state.slots.map((slot) => (
+                <SameNightNotice
+                  key={slot.id}
+                  notices={notices.filter((notice) => notice.slot === slot.id)}
+                />
+              ))}
+            </div>
+          )}
+          {plan && (
+            <div className="stage-footer">
+              <button
+                type="button"
+                className="button add-stage"
+                disabled={blocked}
+                aria-describedby={blocked && multiple ? "add-stage-hint" : undefined}
+                onClick={() => {
+                  const id = state.nextStage;
+                  change((current) => addStage(current));
+                  focusSoon(`[data-venue-stage="${id}"] [data-stage-field="name"]`);
+                }}
+              >
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  aria-hidden="true"
+                >
+                  <path d="M8 2v12M2 8h12" />
+                </svg>
+                Add stage
+              </button>
+              {blocked && multiple && (
+                <p className="stage-usage-note" id="add-stage-hint">
+                  Give every stage an AAA artist to add another.
+                </p>
+              )}
             </div>
           )}
         </section>
@@ -480,6 +779,7 @@ export default function EventStep({ state, setState, headingRef, roster, onBack,
 
 function SetDetailsPanel({
   act,
+  idPrefix,
   name,
   onChange,
   slotLabel,
@@ -487,16 +787,16 @@ function SetDetailsPanel({
   onDone,
 }: {
   act: Act;
+  idPrefix: string;
   name: string;
   onChange: (change: Partial<SetDetails>) => void;
-  slotLabel: (slot: Act[number]) => string;
+  slotLabel: (slot: Act[number]["slot"]) => string;
   onNote: (slotId: number, note: string) => void;
   onDone: () => void;
 }) {
-  const lead = act[0];
-  const set = lead.set;
+  const set = act[0].set;
   const finish = setFinish(set);
-  const id = `set-${lead.id}`;
+  const id = `set-${idPrefix}`;
   const select = (key: keyof SetDetails, label: string, choices: [string, string][]) => (
     <label className="time-input" htmlFor={`${id}-${key}`}>
       <span>{label}</span>
@@ -519,10 +819,10 @@ function SetDetailsPanel({
   );
   const bpm = BPM_VALUES.map((value) => [value, value] as [string, string]);
   return (
-    <div className="set-details" id={`details-${lead.id}`}>
+    <div className="set-details" id={`details-${idPrefix}`}>
       <p className="detail-group">Time</p>
       {/* biome-ignore lint/a11y/useSemanticElements: a labelled group of the set's time fields */}
-      <div className="set-times" role="group" aria-labelledby={`set-artist-${lead.id}`}>
+      <div className="set-times" role="group" aria-labelledby={`set-artist-${idPrefix}`}>
         <label className="time-input" htmlFor={`${id}-start`}>
           <span>Start</span>
           <input
@@ -577,8 +877,8 @@ function SetDetailsPanel({
         )}
       </div>
       {act
-        .filter((slot) => slot.kind === "recommendation")
-        .map((slot) => (
+        .filter(({ slot }) => slot.kind === "recommendation")
+        .map(({ slot }) => (
           <label key={slot.id} className="time-input detail-note">
             <span>
               {act.length > 1

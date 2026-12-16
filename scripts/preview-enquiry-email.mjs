@@ -30,11 +30,16 @@ const payload = {
   phone: "+447700900123",
   whatsappNumber: "",
   whatsappUsername: "@janebooker",
-  // Booking Concierge shape (#107): a B2B with an AAA recommendation, a solo set with
-  // sound preferences, and a length-only set.
+  // Booking Concierge shape (#107, #212): two rooms; a B2B with an AAA recommendation, a solo
+  // set with sound preferences, and a length-only set in the second room.
+  stages: [
+    { name: "Main room", capacity: "500-1,000" },
+    { name: "Room 2", capacity: "100-300" },
+  ],
   bookings: [
     {
       artist: "Xijaro & Pitch",
+      stage: 1,
       startTime: "23:00",
       durationMinutes: "120",
       b2b: 1,
@@ -44,6 +49,8 @@ const payload = {
     {
       artist: "",
       recommendation: true,
+      request: 1,
+      stage: 1,
       note: "Someone melodic to close with them",
       startTime: "23:00",
       durationMinutes: "120",
@@ -51,6 +58,7 @@ const payload = {
     },
     {
       artist: "C-Systems",
+      stage: 1,
       startTime: "21:30",
       durationMinutes: "90",
       role: "Opening",
@@ -59,7 +67,7 @@ const payload = {
       bpmMin: "128",
       bpmMax: "132",
     },
-    { artist: "SAGO", durationMinutes: "60" },
+    { artist: "SAGO", stage: 2, durationMinutes: "60" },
   ],
   eventStart: "21:00",
   eventEnd: "04:00",
@@ -69,7 +77,7 @@ const payload = {
   venue: "The Old Bakery",
   city: "Manchester",
   country: "United Kingdom",
-  capacity: "500-1,000",
+  capacity: "",
   ticketing: "Ticketed",
   currency: "GBP",
   budgetRange: "5,000-10,000",
