@@ -47,6 +47,11 @@
       "arrowParentheses": "always"
     }
   },
+  // Biome 2.6 formats Markdown and YAML by default. Docs stay hand-wrapped, and the artist
+  // YAML is hand-edited and patched in place by scripts/lib/propose-yaml.mjs, so neither is
+  // reformatted.
+  "markdown": { "formatter": { "enabled": false } },
+  "yaml": { "formatter": { "enabled": false } },
   "json": {
     "parser": {
       // wrangler.jsonc and this file carry explanatory comments on purpose.

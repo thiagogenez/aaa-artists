@@ -161,5 +161,5 @@ the worktree — Turbopack rejects a symlink that leaves the project root, which
 recipe above runs a real `npm ci`.
 
 Only the 42 `-linux.png` files are committed. Both local visual checks and CI use the
-official Playwright 1.62.0 Linux image pinned to the same immutable digest. Update that
+official Playwright 1.66.0 Linux image pinned to the same immutable digest. Update that
 digest in `scripts/run-visual-tests.mjs` and `.github/workflows/checks.yml` together.
