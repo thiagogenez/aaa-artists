@@ -432,10 +432,16 @@ test("pairs upcoming dates with the player in one row and keeps past shows behin
   const tabletCards = await page
     .locator("#event-timescape-festival-2026, #event-aaa-fusion-xoyo-2026-08-22")
     .all();
+  expect(tabletCards).toHaveLength(2);
+  // Two-up, so they share a row and use the width available. The cards reflow a moment after
+  // the resize, so wait for the row to settle instead of measuring straight away (#216).
+  await expect
+    .poll(async () => {
+      const [first, second] = await Promise.all(tabletCards.map((card) => card.boundingBox()));
+      return first && second ? Math.abs(first.y - second.y) : Number.POSITIVE_INFINITY;
+    })
+    .toBeLessThan(4);
   const tabletBoxes = await Promise.all(tabletCards.map((card) => card.boundingBox()));
-  expect(tabletBoxes).toHaveLength(2);
-  // Two-up, so they share a row and use the width available.
-  expect(Math.abs(tabletBoxes[0]!.y - tabletBoxes[1]!.y)).toBeLessThan(4);
   expect(tabletBoxes[0]!.width).toBeGreaterThan(300);
   const [tabletSliderBox, tabletNextFlyerBox] = await Promise.all([
     page.getByTestId("upcoming-slider").boundingBox(),
