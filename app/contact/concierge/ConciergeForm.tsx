@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Iso2 } from "intl-tel-input";
 import { BUDGET_RANGES, CURRENCY_CODES, HEAR_ABOUT_OPTIONS } from "@/config/booking";
-import { BOOKING_EMAIL } from "@/lib/site";
+import { BOOKING_EMAIL_DISPLAY } from "@/lib/site";
 import PhoneField from "../PhoneField";
 import TurnstileWidget from "../TurnstileWidget";
 import EmailField from "./EmailField";
@@ -281,7 +281,7 @@ function ConciergeSteps({
       setSendError(
         error instanceof Error && error.message !== "Request failed"
           ? error.message
-          : `Something went wrong sending your enquiry. Please email ${BOOKING_EMAIL} directly.`
+          : `Something went wrong sending your enquiry. Please email ${BOOKING_EMAIL_DISPLAY} directly.`
       );
     } finally {
       setSending(false);

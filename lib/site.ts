@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import {
-  BOOKING_EMAIL,
+  BOOKING_EMAIL_DISPLAY,
   PRIVACY_EMAIL,
   SITE_DESCRIPTION,
   SITE_NAME,
@@ -9,7 +9,14 @@ import {
   SOCIAL_LINKS,
 } from "@/config/site";
 
-export { BOOKING_EMAIL, PRIVACY_EMAIL, SITE_DESCRIPTION, SITE_NAME, SOCIAL_IMAGE, SOCIAL_LINKS };
+export {
+  BOOKING_EMAIL_DISPLAY,
+  PRIVACY_EMAIL,
+  SITE_DESCRIPTION,
+  SITE_NAME,
+  SOCIAL_IMAGE,
+  SOCIAL_LINKS,
+};
 
 // Canonical URLs always identify the real public site, including on previews.
 export const SITE_URL = SITE_ORIGIN;

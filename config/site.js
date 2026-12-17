@@ -13,7 +13,10 @@ export const SOCIAL_IMAGE = "/og.png";
 // the same customer-facing thread. Replace PRIVACY_EMAIL after Paul confirms the
 // official privacy contact.
 export const BOOKING_EMAIL = "bookings@aaaartists.co";
-export const PRIVACY_EMAIL = BOOKING_EMAIL;
+// How people read the address: in page text and messages, never in delivery headers. Brevo
+// sends from the verified lowercase address above, so the case is display only.
+export const BOOKING_EMAIL_DISPLAY = "Bookings@AAAartists.co";
+export const PRIVACY_EMAIL = BOOKING_EMAIL_DISPLAY;
 
 export const SOCIAL_LINKS = Object.freeze([
   {
