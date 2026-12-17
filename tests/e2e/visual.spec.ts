@@ -1,5 +1,52 @@
+import { deflateSync, inflateSync } from "node:zlib";
 import { expect, test } from "playwright/test";
 import { seedMediaConsent } from "./helpers";
+
+/** Keeps the first `height` rows of an 8-bit PNG. Each row's filter only looks at rows above
+ *  it, so the leading rows stay valid without decoding a pixel. */
+function cropPngRows(png: Buffer, height: number): Buffer {
+  const chunks: { type: string; data: Buffer }[] = [];
+  for (let at = 8; at < png.length; ) {
+    const length = png.readUInt32BE(at);
+    chunks.push({
+      type: png.toString("latin1", at + 4, at + 8),
+      data: png.subarray(at + 8, at + 8 + length),
+    });
+    at += 12 + length;
+  }
+  const header = Buffer.from(chunks[0].data);
+  const width = header.readUInt32BE(0);
+  if (height >= header.readUInt32BE(4)) return png;
+  const channels = { 0: 1, 2: 3, 4: 2, 6: 4 }[header[9]] ?? 4;
+  header.writeUInt32BE(height, 4);
+  const pixels = inflateSync(
+    Buffer.concat(chunks.filter((c) => c.type === "IDAT").map((c) => c.data))
+  );
+  const kept = deflateSync(pixels.subarray(0, height * (1 + width * channels * (header[8] / 8))));
+  const chunk = (type: string, data: Buffer) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length, 0);
+    head.write(type, 4, "latin1");
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+    return Buffer.concat([head, data, crc]);
+  };
+  return Buffer.concat([
+    png.subarray(0, 8),
+    chunk("IHDR", header),
+    chunk("IDAT", kept),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+function crc32(data: Buffer): number {
+  let crc = ~0;
+  for (const byte of data) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+  }
+  return ~crc >>> 0;
+}
 
 /**
  * Visual regression baseline — "does the site still look like itself?"
@@ -49,6 +96,12 @@ for (const theme of ["light", "dark"] as const) {
       await page.goto(route.path);
       await page.waitForLoadState("networkidle");
       if (route.ready) await page.locator(route.ready).waitFor();
+      // The seeded choice is read from localStorage only after hydration, so consent copy first
+      // renders as unanswered and then shrinks; capturing before that re-render made the privacy
+      // and artist pages 18-20 px taller on some runs.
+      await page.waitForFunction(
+        () => !/waiting for your choice|have not answered yet/.test(document.body.textContent ?? "")
+      );
 
       // Freeze everything that moves. Without this the screenshot races the
       // scroll reveal, the image fade and the skeleton sweep.
@@ -61,14 +114,27 @@ for (const theme of ["light", "dark"] as const) {
         html { scroll-behavior: auto !important; }`,
       });
       await page.evaluate(() => document.fonts.ready);
-
-      await expect(page).toHaveScreenshot(`${route.name}-${theme}.png`, {
+      // Let layout settle after the style change and the fonts. WebKit 1.66's full-page
+      // capture on the 2x tablet sometimes came out 1 px taller for the same, unchanged page,
+      // and a clip does not apply to it, so the image is cut to the whole pixels of the
+      // document's own height after capture.
+      await page.evaluate(
+        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+      );
+      const height = await page.evaluate(() =>
+        Math.floor(document.documentElement.getBoundingClientRect().height)
+      );
+      const image = await page.screenshot({
         fullPage: true,
+        animations: "disabled",
+        caret: "hide",
+        scale: "css",
+      });
+
+      expect(cropPngRows(image, height)).toMatchSnapshot(`${route.name}-${theme}.png`, {
         // Sub-pixel text rendering differs slightly between runs on the same
         // machine; this tolerates that without hiding a real layout change.
         maxDiffPixelRatio: 0.01,
-        animations: "disabled",
-        scale: "css",
       });
     });
   }
