@@ -24,6 +24,11 @@ test("uses the production canonical origin and keeps the pending privacy notice 
     page.getByRole("heading", { name: "How to make a data-protection complaint" })
   ).toBeVisible();
   await expect(page.getByText(/acknowledge your complaint within 30 days/i)).toBeVisible();
+  // The booking address reads as the brand writes it; its mailto target stays the same mailbox.
+  await expect(page.getByRole("link", { name: "Bookings@AAAartists.co" }).first()).toHaveAttribute(
+    "href",
+    "mailto:Bookings@AAAartists.co"
+  );
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex, follow");
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
     "href",

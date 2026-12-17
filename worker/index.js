@@ -21,7 +21,7 @@ import {
   formatDuration,
   tempoLabel,
 } from "../config/booking.js";
-import { BOOKING_EMAIL, SITE_HOSTNAME, SITE_NAME } from "../config/site.js";
+import { BOOKING_EMAIL, BOOKING_EMAIL_DISPLAY, SITE_HOSTNAME, SITE_NAME } from "../config/site.js";
 
 const JSON_HEADERS = {
   "Cache-Control": "no-store",
@@ -600,7 +600,7 @@ async function handleEnquiry(request, env) {
         })
       );
       return json(503, {
-        error: `Online delivery is temporarily unavailable. Please email ${BOOKING_EMAIL}.`,
+        error: `Online delivery is temporarily unavailable. Please email ${BOOKING_EMAIL_DISPLAY}.`,
       });
     }
     const actorKey = await sha256(request.headers.get("CF-Connecting-IP") || "unknown-actor");
@@ -668,7 +668,7 @@ async function handleEnquiry(request, env) {
         })
       );
       return json(503, {
-        error: `Online delivery is temporarily unavailable. Please email ${BOOKING_EMAIL}.`,
+        error: `Online delivery is temporarily unavailable. Please email ${BOOKING_EMAIL_DISPLAY}.`,
       });
     }
 
@@ -736,7 +736,7 @@ async function handleEnquiry(request, env) {
       })
     );
     return json(502, {
-      error: `Something went wrong sending your enquiry. Please email ${BOOKING_EMAIL} directly.`,
+      error: `Something went wrong sending your enquiry. Please email ${BOOKING_EMAIL_DISPLAY} directly.`,
       requestId,
     });
   }

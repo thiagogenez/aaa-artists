@@ -693,6 +693,8 @@ test("fails closed when production security bindings or secrets are missing", as
   const body = await response.json();
   assert.equal(response.status, 503);
   assert.match(body.error, /temporarily unavailable/i);
+  // People read the address in its display form; delivery headers stay lowercase.
+  assert.match(body.error, /Please email Bookings@AAAartists\.co\./);
 });
 
 test("stops oversized streamed and dishonest-length bodies at 64 KiB", async () => {
