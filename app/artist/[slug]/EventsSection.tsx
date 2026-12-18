@@ -594,9 +594,10 @@ export default function EventsSection({
           style={{ "--flyer-track": `${trackWidth}px` } as React.CSSProperties}
         >
           <section data-testid="upcoming-events" className="flex min-w-0 flex-col">
-            <div className="mb-6 flex min-h-11 items-center justify-between gap-4">
+            {/* In a narrow column Past shows drops below, so the heading never breaks (#211). */}
+            <div className="mb-6 flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-3">
               <h2
-                className="text-sm font-semibold uppercase tracking-[0.4em]"
+                className="whitespace-nowrap text-sm font-semibold uppercase tracking-[0.4em]"
                 style={{ color: "var(--text-30)" }}
               >
                 Upcoming Events

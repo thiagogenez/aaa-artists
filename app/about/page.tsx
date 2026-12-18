@@ -199,7 +199,7 @@ export default function AboutPage() {
               <div className="mt-8">
                 <Link
                   href="/contact"
-                  className="btn-cta inline-block px-8 py-3.5 text-sm font-semibold uppercase tracking-widest"
+                  className="btn-cta inline-block px-8 py-3.5 text-sm font-semibold uppercase tracking-widest max-[359px]:px-5 max-[359px]:tracking-[0.06em]"
                 >
                   Make a Booking Enquiry
                 </Link>

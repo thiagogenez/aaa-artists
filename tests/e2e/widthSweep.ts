@@ -4,7 +4,17 @@ import type { Page } from "playwright/test";
  *  sweep (#211). Every 10 px from 320 to 1920: the page must not scroll sideways, controls stay
  *  inside their panel, button labels and names never wrap with room to spare, set times and
  *  labels line up, and a row's actions stay on one line. Returns one line per problem. */
-export async function sweepWidths(page: Page, label: string, scope = ".work-area") {
+export function sweepWidths(page: Page, label: string, scope = ".work-area") {
+  return sweep(page, label, (target) => target.evaluate(findLayoutIssues, scope));
+}
+
+/** The site-wide sweep (#211): the four rules every page keeps at every width. `scrollers` are
+ *  selectors of intentional horizontal scrollers whose contents may run past their section. */
+export function sweepPage(page: Page, label: string, scrollers: string[]) {
+  return sweep(page, label, (target) => target.evaluate(findPageIssues, scrollers));
+}
+
+async function sweep(page: Page, label: string, check: (page: Page) => Promise<string[]>) {
   const problems: string[] = [];
   const restore = page.viewportSize();
   for (let width = 320; width <= 1920; width += 10) {
@@ -13,11 +23,93 @@ export async function sweepWidths(page: Page, label: string, scope = ".work-area
     await page.evaluate(
       () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
     );
-    const found = await page.evaluate(findLayoutIssues, scope);
-    for (const issue of found) problems.push(`${label} @ ${width}px: ${issue}`);
+    for (const issue of await check(page)) problems.push(`${label} @ ${width}px: ${issue}`);
   }
   if (restore) await page.setViewportSize(restore);
   return problems;
+}
+
+function findPageIssues(scrollers: string[]) {
+  const issues: string[] = [];
+  const root = document.documentElement;
+  if (root.scrollWidth > root.clientWidth) issues.push("page scrolls sideways");
+  const shown = (element: Element) => {
+    const box = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    // Entirely off screen is deliberate, such as the form's honeypot field.
+    const onScreen = box.right > 0 && box.left < innerWidth;
+    return (
+      onScreen &&
+      box.width > 1 &&
+      box.height > 1 &&
+      style.visibility !== "hidden" &&
+      style.opacity !== "0"
+    );
+  };
+  const scrolled = (element: Element) => scrollers.some((selector) => element.closest(selector));
+  // Text lines, merging tops within 6 px; icons sit at a different top and are not text.
+  const lines = (element: Element) => {
+    const tops: number[] = [];
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      if (!walker.currentNode.textContent?.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(walker.currentNode);
+      for (const rect of range.getClientRects()) if (rect.width) tops.push(rect.top);
+    }
+    tops.sort((a, b) => a - b);
+    return tops.filter((top, index) => index === 0 || top - tops[index - 1] > 6).length;
+  };
+  const describe = (element: Element) =>
+    `${element.tagName.toLowerCase()} "${(element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 40)}"`;
+
+  // 2. Controls and text blocks stay inside the section or panel that holds them.
+  const blocks = "a, button, input, select, textarea, h1, h2, h3, h4, h5, h6, p, li";
+  for (const element of document.querySelectorAll(blocks)) {
+    if (!shown(element) || scrolled(element)) continue;
+    const holder = element.parentElement?.closest(
+      "section, article, aside, nav, header, footer, form, dialog"
+    );
+    if (!holder) continue;
+    const a = element.getBoundingClientRect();
+    const b = holder.getBoundingClientRect();
+    if (a.left < b.left - 1 || a.right > b.right + 1)
+      issues.push(`spills out of its ${holder.tagName.toLowerCase()}: ${describe(element)}`);
+  }
+  // 3. Button and navigation labels stay on one line.
+  for (const element of document.querySelectorAll("button, nav a, a[class*='btn']")) {
+    if (!shown(element) || scrolled(element)) continue;
+    if (lines(element) > 1) issues.push(`label wraps: ${describe(element)}`);
+  }
+  // 4. A heading wraps only when one line would not fit its container.
+  for (const element of document.querySelectorAll("h1, h2, h3, h4, h5, h6")) {
+    if (!shown(element) || scrolled(element) || lines(element) < 2) continue;
+    const holder = element.parentElement;
+    if (!holder) continue;
+    const style = getComputedStyle(holder);
+    // A heading's own max-width is a deliberate measure (a headline set to a few words a line).
+    const own = parseFloat(getComputedStyle(element).maxWidth);
+    const room = Math.min(
+      holder.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+      Number.isNaN(own) ? Number.POSITIVE_INFINITY : own
+    );
+    const probe = element.cloneNode(true) as HTMLElement;
+    Object.assign(probe.style, {
+      position: "absolute",
+      visibility: "hidden",
+      whiteSpace: "nowrap",
+      width: "auto",
+      maxWidth: "none",
+    });
+    holder.appendChild(probe);
+    const needed = probe.getBoundingClientRect().width;
+    // A line break the heading forces itself (<br>, block spans) survives nowrap: intended.
+    const forced = lines(probe) >= lines(element);
+    probe.remove();
+    if (!forced && needed <= room)
+      issues.push(`heading wraps with room to spare: ${describe(element)}`);
+  }
+  return issues;
 }
 
 /** Groups identical problems into one line with the widths where they happen. */
