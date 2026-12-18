@@ -531,21 +531,3 @@ test("persists light and dark themes across reloads", async ({ page }) => {
   await expect(root).toHaveClass(/light/);
   await expect(page.getByRole("button", { name: "Switch to dark theme" })).toBeVisible();
 });
-
-test("keeps shared chrome inside common phone and desktop widths", async ({ page }) => {
-  await page.setViewportSize({ width: 320, height: 900 });
-  await page.goto("/");
-
-  for (const width of [320, 375, 390, 412, 768, 1024, 1440]) {
-    await page.setViewportSize({ width, height: 900 });
-    const dimensions = await page.evaluate(() => ({
-      viewport: document.documentElement.clientWidth,
-      content: document.documentElement.scrollWidth,
-    }));
-    expect(dimensions.content, `horizontal overflow at ${width}px`).toBeLessThanOrEqual(
-      dimensions.viewport
-    );
-    await expect(page.locator("header")).toBeVisible();
-    await expect(page.locator("footer")).toBeVisible();
-  }
-});

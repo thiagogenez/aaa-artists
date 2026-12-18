@@ -96,12 +96,13 @@ for (const theme of ["light", "dark"] as const) {
       await page.goto(route.path);
       await page.waitForLoadState("networkidle");
       if (route.ready) await page.locator(route.ready).waitFor();
-      // The seeded choice is read from localStorage only after hydration, so consent copy first
-      // renders as unanswered and then shrinks; capturing before that re-render made the privacy
-      // and artist pages 18-20 px taller on some runs.
-      await page.waitForFunction(
-        () => !/waiting for your choice|have not answered yet/.test(document.body.textContent ?? "")
-      );
+      // The seeded choice is read from localStorage only after hydration, and every consent
+      // consumer re-renders at once: the privacy and artist copy shrinks 18-20 px, and the
+      // footer gains its Media preferences button (0.5 px). The footer button is on every page,
+      // so it marks that re-render; capturing earlier made pages taller on some runs.
+      // The booking page has no footer and no consent copy.
+      if (await page.locator("footer").count())
+        await page.locator("footer").getByRole("button", { name: "Media preferences" }).waitFor();
 
       // Freeze everything that moves. Without this the screenshot races the
       // scroll reveal, the image fade and the skeleton sweep.
@@ -116,13 +117,13 @@ for (const theme of ["light", "dark"] as const) {
       await page.evaluate(() => document.fonts.ready);
       // Let layout settle after the style change and the fonts. WebKit 1.66's full-page
       // capture on the 2x tablet sometimes came out 1 px taller for the same, unchanged page,
-      // and a clip does not apply to it, so the image is cut to the whole pixels of the
-      // document's own height after capture.
+      // and a clip does not apply to it, so the image is cut to the document's own height,
+      // rounded to the nearest pixel, after capture.
       await page.evaluate(
         () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
       );
       const height = await page.evaluate(() =>
-        Math.floor(document.documentElement.getBoundingClientRect().height)
+        Math.round(document.documentElement.getBoundingClientRect().height)
       );
       const image = await page.screenshot({
         fullPage: true,

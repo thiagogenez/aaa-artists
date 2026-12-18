@@ -371,7 +371,7 @@ export default function HomePage() {
           </p>
           <Link
             href="/contact"
-            className="btn-cta inline-block px-10 py-4 text-sm font-semibold uppercase tracking-widest"
+            className="btn-cta inline-block px-10 py-4 text-sm font-semibold uppercase tracking-widest max-[359px]:px-5 max-[359px]:tracking-[0.06em]"
           >
             Send a Booking Enquiry
           </Link>
