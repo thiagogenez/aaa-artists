@@ -20,7 +20,7 @@ export const PRIVACY_EMAIL = BOOKING_EMAIL_DISPLAY;
 
 export const SOCIAL_LINKS = Object.freeze([
   {
-    href: "https://www.instagram.com/aaaeventsofficial/",
+    href: "https://www.instagram.com/aaaartistsevents/",
     label: "Instagram",
     platform: "instagram",
   },
